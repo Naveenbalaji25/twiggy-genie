@@ -1,0 +1,47 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Next.js build outputs & caches
+/.next/
+/out/
+/build/
+/dist/
+/.turbo/
+/.cache/
+next-env.d.ts
+
+# Environment variables & private credentials (NEVER commit!)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+service-account*.json
+
+# Testing / Coverage / Temporary logs
+/coverage
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+/tmp/
+
+# Local IDE / OS artifacts
+.DS_Store
+Thumbs.db
+*.tsbuildinfo
+.vercel
+.supabase
+
+# Competition dataset (redistribution license not stated in dataset README;
+# keep locally for verify:dataset, tests, and db:seed — see README.md)
+/data/twiggy_genie_v1/
+
+# Generated eval outputs (we selectively commit verified summary reports when ready)
+/eval-outputs/*.tmp
