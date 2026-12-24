@@ -69,6 +69,7 @@ export async function verifyBearerToken(rawToken: string): Promise<{
   userId: string;
   tokenId: string;
   scopes: string[];
+  expiresAt: string;
 }> {
   const trimmed = rawToken.trim();
   if (!trimmed || trimmed.length < 20) {
@@ -107,6 +108,7 @@ export async function verifyBearerToken(rawToken: string): Promise<{
     userId: String(data.user_id),
     tokenId: String(data.id),
     scopes: Array.isArray(data.scopes) ? data.scopes.map(String) : [],
+    expiresAt: String(data.expires_at),
   };
 }
 

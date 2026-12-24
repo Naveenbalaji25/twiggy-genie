@@ -58,6 +58,6 @@ export const config = {
     "/profile/:path*",
     "/login",
     "/signup",
-    "/((?!_next/static|_next/image|favicon.ico|api/).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/|mcp(?:$|/)).*)",
   ],
 };

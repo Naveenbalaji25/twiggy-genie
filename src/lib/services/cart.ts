@@ -363,6 +363,77 @@ export async function viewCart(profile: ProfileRow): Promise<CartView> {
   };
 }
 
+async function assertProjectedCartWithinBudget(
+  profile: ProfileRow,
+  cartId: string,
+  replaceOrSet: { dishId: string; pricePaise: number; quantity: number; replaceDishId?: string },
+  options?: { allowIfLoweringExistingOverBudget?: boolean }
+): Promise<void> {
+  if (profile.default_budget_paise === null) return;
+
+  const admin = createSupabaseAdminClient();
+  const { data: currentRows, error } = await admin
+    .from("cart_items")
+    .select("dish_id, quantity, unit_price_paise")
+    .eq("cart_id", cartId);
+
+  if (error) {
+    throw new AppError(500, "CART_BUDGET_CHECK_FAILED", "Failed to check cart budget.");
+  }
+
+  const existing = (currentRows ?? []).map((r) => ({
+    dishId: String(r.dish_id),
+    unitPricePaise: Number(r.unit_price_paise),
+    quantity: Number(r.quantity),
+  }));
+
+  const currentTotalPaise =
+    existing.length > 0 ? calculatePriceBreakdown(existing).totalPaise : 0;
+
+  const projectedItems = existing.filter(
+    (item) => item.dishId !== replaceOrSet.dishId && item.dishId !== replaceOrSet.replaceDishId
+  );
+  if (replaceOrSet.quantity > 0) {
+    projectedItems.push({
+      dishId: replaceOrSet.dishId,
+      unitPricePaise: replaceOrSet.pricePaise,
+      quantity: replaceOrSet.quantity,
+    });
+  }
+
+  const projectedTotalPaise =
+    projectedItems.length > 0 ? calculatePriceBreakdown(projectedItems).totalPaise : 0;
+
+  if (projectedTotalPaise <= profile.default_budget_paise) return;
+  if (options?.allowIfLoweringExistingOverBudget && projectedTotalPaise <= currentTotalPaise) {
+    return;
+  }
+
+  await logAuditEvent({
+    userId: profile.id,
+    actor: "user",
+    eventType: "budget_block",
+    resourceType: "dish",
+    resourceId: replaceOrSet.dishId,
+    details: {
+      projected_total_paise: projectedTotalPaise,
+      budget_paise: profile.default_budget_paise,
+    },
+  });
+
+  throw new AppError(
+    422,
+    "BUDGET_EXCEEDED",
+    `Updating your cart would bring the total to ₹${paiseToRupees(projectedTotalPaise)}, which exceeds your saved budget of ₹${paiseToRupees(profile.default_budget_paise)}. Remove items or explicitly confirm a higher budget before adding.`,
+    {
+      projected_total_paise: projectedTotalPaise,
+      projected_total_inr: paiseToRupees(projectedTotalPaise),
+      budget_paise: profile.default_budget_paise,
+      budget_inr: paiseToRupees(profile.default_budget_paise),
+    }
+  );
+}
+
 export async function addToCart(
   profile: ProfileRow,
   input: {
@@ -399,6 +470,11 @@ export async function addToCart(
   if (existingItem) {
     const nextQty = Number(existingItem.quantity) + input.quantity;
     validateQuantity(nextQty, false);
+    await assertProjectedCartWithinBudget(profile, cart.id, {
+      dishId: dish.id,
+      pricePaise: dish.price_paise,
+      quantity: nextQty,
+    });
     const { error: updErr } = await admin
       .from("cart_items")
       .update({ quantity: nextQty, unit_price_paise: dish.price_paise })
@@ -407,6 +483,11 @@ export async function addToCart(
       throw new AppError(409, "CART_UPDATE_FAILED", updErr.message);
     }
   } else {
+    await assertProjectedCartWithinBudget(profile, cart.id, {
+      dishId: dish.id,
+      pricePaise: dish.price_paise,
+      quantity: input.quantity,
+    });
     const { error: insErr } = await admin.from("cart_items").insert({
       cart_id: cart.id,
       dish_id: dish.id,
@@ -443,6 +524,25 @@ export async function updateCartItem(
 
   const admin = createSupabaseAdminClient();
   const cart = await getOrCreateActiveCart(profile.id);
+
+  // Confirm the item exists before running projected budget validation
+  const { data: existingItem } = await admin
+    .from("cart_items")
+    .select("id")
+    .eq("cart_id", cart.id)
+    .eq("dish_id", dish.id)
+    .maybeSingle();
+
+  if (!existingItem) {
+    throw new AppError(404, "CART_ITEM_NOT_FOUND", `Dish ${dish.id} is not in your cart.`);
+  }
+
+  await assertProjectedCartWithinBudget(
+    profile,
+    cart.id,
+    { dishId: dish.id, pricePaise: dish.price_paise, quantity: input.quantity },
+    { allowIfLoweringExistingOverBudget: true }
+  );
 
   const { data: updated, error } = await admin
     .from("cart_items")
@@ -529,6 +629,29 @@ export async function replaceCartItem(
       `Cannot replace ${oldId} with dish from ${newRestaurant.id} while other items from ${cart.restaurant_id} remain in the cart.`
     );
   }
+
+  // Enforce budget before deleting the old item so a rejected swap keeps the cart intact
+  const { data: existingNewItem } = await admin
+    .from("cart_items")
+    .select("quantity")
+    .eq("cart_id", cart.id)
+    .eq("dish_id", newDish.id)
+    .maybeSingle();
+  const mergedNewQty =
+    newDish.id === oldId ? nextQty : nextQty + Number(existingNewItem?.quantity ?? 0);
+  validateQuantity(mergedNewQty, false);
+
+  await assertProjectedCartWithinBudget(
+    profile,
+    cart.id,
+    {
+      dishId: newDish.id,
+      pricePaise: newDish.price_paise,
+      quantity: mergedNewQty,
+      replaceDishId: oldId,
+    },
+    { allowIfLoweringExistingOverBudget: true }
+  );
 
   // Delete old first (releases restaurant lock if cart becomes empty)
   await admin.from("cart_items").delete().eq("id", oldItem.id);

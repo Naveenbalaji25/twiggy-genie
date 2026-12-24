@@ -1,6 +1,6 @@
 # Development Status — Twiggy Genie
 
-> Last updated: 2026-12-22 (IST)
+> Last updated: 2026-12-24 (IST)
 > Submission deadline: **27 December 2026, 11:59 PM IST** (live deployment required until **31 January 2027**)
 
 ## Phase Progress
@@ -11,7 +11,7 @@
 | **Phase 0** | Project Initialization & Config | **Completed** | Next.js `16.5.3`, TS `5.9.3`, Tailwind `4.3.5`, ESLint `9.39.5`, Vitest `5.1.2`, Zod `4.6.7`, modern Supabase API keys, Git-ignored `.env.local` (with generated `APP_TOKEN_SECRET`). |
 | **Phase 1** | Database Foundation & Live Integration | **Completed** | Migrations `0001` & `0002` applied; seeded idempotently ×2 (`120` restaurants, `3,000` dishes); `verify:db` **14/14**, `verify:rls` **15/15**, `verify:rls:populated` **10/10**. |
 | **Phase 2** | Auth, Profile, Guardrails, Commerce REST API, Atomic Orders & `/api/eval/token` | **Completed & Live-Verified** | Migration `0003_atomic_order_placement.sql` (reviewed & hardened) applied; genuine two-step approval (`first_confirmed_at < second_confirmed_at`) and `RESTAURANT_CITY_MISMATCH` aligned. **`verify:phase2`: 24/24 PASS, `verify:orders`: 23/23 PASS.** |
-| **Phase 3** | MCP Server (`/mcp`) | Not started | Ready to start on approval. |
+| **Phase 3** | Official MCP Server (`/mcp`, 8 tools, SDK v2, Inspector & 44-scenario suite) | **Completed & Live-Verified** | `@modelcontextprotocol/server@2.6.0` + `client@2.6.0`, stateless Streamable HTTP, strict Bearer auth & Origin check. **`verify:mcp`: 44/44 PASS**, MCP Inspector CLI **PASS**, hermetic clean build **PASS** (no `data/`). |
 | **Phase 4** | Genie AI Agent (Gemini + Vercel AI SDK) | Not started | Awaits Phase 3 + `GEMINI_API_KEY`. |
 | **Phase 5** | Full Frontend UI & Live Tracking | Not started | Awaits Phase 4. |
 | **Phase 6** | M6 Evaluation Harness (40 intents) | Not started | Awaits Phase 4. |
@@ -29,7 +29,21 @@
 - `npm run test`: **PASS (`4 / 4` files, `25 / 25` tests)**
 - `npm run build`: **PASS** (Next.js `16.5.3` Turbopack, `21` routes + `ƒ Proxy`, `0` warnings)
 
+## Final Phase 3 Verification Results (2026-12-24)
+- `npm run verify:dataset`: **PASS (`15 / 15`)**
+- `npm run verify:db`: **PASS (`14 / 14`)** — `17 / 17` tables OK, `0` mismatches vs JSON across `120` restaurants & `3,000` dishes, `0` leftover rows across all 15 non-catalog tables (after approved exact 14-ID scoped cleanup)
+- `npm run verify:rls`: **PASS (`15 / 15`)**
+- `npm run verify:rls:populated`: **PASS (`10 / 10`)**
+- `npm run verify:phase2`: **PASS (`24 / 24`)** — live order `ORD-D6E502429887` placed & cancelled
+- `npm run verify:orders`: **PASS (`23 / 23`)** — live order `ORD-E3F5B510451A`, exact `₹2,000`, `> ₹2,000` two-step, 5× concurrency (`[201,409,409,409,409]`, `db_orders=1`), city mismatch (`422`)
+- `npm run verify:mcp`: **PASS (`44 / 44`, `0` FAIL)** — real HTTP `@modelcontextprotocol/client` suite covering auth (missing/invalid/expired/revoked), Origin (`403` evil/`null`), stateless `GET`/`DELETE` (`405`), exact 8 tool schemas, all 4 diets, all 7 allergens + multi-allergy aliases, closed `R013`, budget enforcement at cart+preview, ETA filtering, mixed cart, qty updates + `confirm_clear` guard, replace, empty preview, cross-user cart/confirm/order isolation, expired/invalidated/replayed confirmations, exact `₹2,000`, `> ₹2,000` two-step state machine, 5× concurrent MCP placements (`1` order), 8 known + unseen synthetic prompt injections, malformed input Zod validation, and full E2E ordering lifecycle (`ORD-3721971DEC19`, `CANCELLED`). *(Note: separate from official M6 natural-language intent evaluations.)*
+- **MCP Inspector CLI (`@modelcontextprotocol/inspector@2.20.0 --cli`):** **PASS** — `tools/list` exit `0` (exact 8 tools with JSON Schema Draft 2020-12 input/output schemas), `tools/call search_restaurants --tool-arg limit=2` exit `0` (returned safe redacted `R031`, `R001`).
+- `npm run typecheck`: **PASS** (exit `0`)
+- `npm run lint`: **PASS** (exit `0`)
+- `npm run test`: **PASS (`5 / 5` files, `32 / 32` tests)**
+- `npm run build`: **PASS** (`22` routes incl. `ƒ /mcp`, Turbopack)
+- **Hermetic clean `next build`** (root `data/` and `.env.local` absent): **PASS** (exit `0`)
+
 ## Remaining Items (Before Submission)
-- Configure `git config user.name` / `user.email` and create local commits (repo initialized on `main`, 0 commits yet — author identity intentionally not fabricated).
 - Add `GEMINI_API_KEY` to `.env.local` before Phase 4.
-- Implement Phases 3–7 (`/mcp`, Genie AI agent, full chat UI, M6 40-intent evals, optional bonus features, public GitHub repo & Vercel deployment).
+- Implement Phases 4–7 (Genie AI agent, full chat UI & SSE live tracking, M6 40-intent evaluations, optional bonus features, public GitHub repo push once restriction clears, Vercel deployment & live incognito verification before **27 Dec 2026, 11:59 PM IST**).

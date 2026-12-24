@@ -343,6 +343,65 @@ async function loadActiveConfirmationForUser(profile: ProfileRow, confirmationId
   return { admin, conf };
 }
 
+export interface ConfirmationStateView {
+  confirmation_id: string;
+  user_id: string;
+  total_paise: number;
+  total_inr: number;
+  requires_second_confirmation: boolean;
+  first_confirmed_at: string | null;
+  second_confirmed_at: string | null;
+  used_at: string | null;
+  invalidated_at: string | null;
+  expires_at: string;
+  is_expired: boolean;
+}
+
+/**
+ * Inspect confirmation ownership and approval stage for the MCP `place_order`
+ * state machine. Never returns plaintext hashes or another user's metadata.
+ */
+export async function getConfirmationStateForUser(
+  profile: ProfileRow,
+  confirmationId: string
+): Promise<ConfirmationStateView> {
+  const admin = createSupabaseAdminClient();
+  const hash = hashOpaqueToken(confirmationId.trim());
+
+  const { data: conf, error } = await admin
+    .from("order_confirmations")
+    .select(
+      "user_id, total_paise, requires_second_confirmation, first_confirmed_at, second_confirmed_at, used_at, invalidated_at, expires_at"
+    )
+    .eq("confirmation_code_hash", hash)
+    .maybeSingle();
+
+  if (error) {
+    throw new AppError(500, "CONFIRMATION_LOOKUP_FAILED", "Failed to verify confirmation ID.");
+  }
+  if (!conf) {
+    throw new AppError(404, "CONFIRMATION_NOT_FOUND", "Confirmation ID not found.");
+  }
+  if (String(conf.user_id) !== profile.id) {
+    throw new AppError(403, "CONFIRMATION_WRONG_USER", "Confirmation ID belongs to another user.");
+  }
+
+  const expiresAt = String(conf.expires_at);
+  return {
+    confirmation_id: confirmationId.trim(),
+    user_id: String(conf.user_id),
+    total_paise: Number(conf.total_paise),
+    total_inr: paiseToRupees(Number(conf.total_paise)),
+    requires_second_confirmation: Boolean(conf.requires_second_confirmation),
+    first_confirmed_at: conf.first_confirmed_at ? String(conf.first_confirmed_at) : null,
+    second_confirmed_at: conf.second_confirmed_at ? String(conf.second_confirmed_at) : null,
+    used_at: conf.used_at ? String(conf.used_at) : null,
+    invalidated_at: conf.invalidated_at ? String(conf.invalidated_at) : null,
+    expires_at: expiresAt,
+    is_expired: new Date(expiresAt).getTime() <= Date.now(),
+  };
+}
+
 /**
  * Record the FIRST explicit user approval for an order confirmation.
  * For orders strictly above ₹2,000, this must happen in a separate call BEFORE

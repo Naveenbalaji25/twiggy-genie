@@ -13,8 +13,8 @@ Both our web chat agent and external MCP clients (via `/mcp` with Bearer auth) s
 
 ## Current Status
 
-**Phase 0, Phase 1, and Phase 2 (M1, M2, M5, and `POST /api/eval/token`) are 100% implemented and live-verified.**
-All three SQL migrations (`0001`, `0002`, `0003_atomic_order_placement.sql`) are applied in Supabase, and all 126 verification checks pass with zero failures and zero pending items. MCP server (`/mcp`), Gemini AI agent, full chat UI, evaluations, and deployment follow in Phases 3–7. See [DEVELOPMENT_STATUS.md](./DEVELOPMENT_STATUS.md) and [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md).
+**Phase 0, Phase 1, Phase 2 (`M1`, `M2`, `M5`, `POST /api/eval/token`), and Phase 3 (`M3` Official MCP Server at `/mcp`) are implemented and live-verified.**
+All three SQL migrations (`0001`, `0002`, `0003_atomic_order_placement.sql`) are applied in Supabase. The live database holds `120` restaurants, `3,000` dishes, and `0` leftover test rows across all 15 non-catalog tables. Genie AI agent (`M4`), full chat UI, M6 40-intent evaluations, and deployment follow in Phases 4–7. See [DEVELOPMENT_STATUS.md](./DEVELOPMENT_STATUS.md) and [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md).
 
 ## Feature Status Matrix
 
@@ -22,10 +22,10 @@ All three SQL migrations (`0001`, `0002`, `0003_atomic_order_placement.sql`) are
 | --- | --- | --- |
 | **M1** Auth & profile (veg/jain/eggetarian/nonveg, allergens, budget, coords) | **Completed & verified** | `/signup`, `/login`, `/profile`, `/api/v1/auth/*`, `/api/v1/profile` |
 | **M2** Commerce API (filters, ETA, closed check, order lifecycle) | **Completed & verified** | `/api/v1/restaurants`, `/menu`, `/cart/*`, `/orders/*` |
-| **M3** MCP server (`/mcp`, Streamable HTTP, Bearer auth, 8 tools, `/api/eval/token`) | **Eval token done** · `/mcp` pending Phase 3 | `POST /api/eval/token` live-verified (`HTTP 201`) |
+| **M3** MCP server (`/mcp`, Streamable HTTP, Bearer auth, 8 tools, `/api/eval/token`) | **Completed & verified** | `@modelcontextprotocol/server@2.6.0`, `verify:mcp` **44/44 PASS**, MCP Inspector CLI **PASS** |
 | **M4** Genie AI agent (multi-turn, clarifications, preview, confirm) | Planned | Pending Phase 4 |
-| **M5** Guardrails (allergens, diet, budget, `> ₹2,000`, injection defense, confirmations) | **Completed & verified** | Shared domain layer + triggers + `place_order_atomic` (23/23 E2E) |
-| **M6** Evaluations (target 40/40 sample intents) | Pending | Not executed yet — no results fabricated |
+| **M5** Guardrails (allergens, diet, budget, `> ₹2,000`, injection defense, confirmations) | **Completed & verified** | Shared domain layer + cart/preview/atomic RPC checks (`verify:orders` **23/23**, `verify:mcp` **44/44**) |
+| **M6** Evaluations (target 40/40 sample intents) | Pending | Not executed yet — MCP integration tests are **not** counted as M6 evals |
 | **G1–G3** Streaming tool traces, preference memory, SSE order tracking | Extended schema ready | Pending Phase 4–5 |
 | **Bonus** Voice, Hinglish, shared group links, time/weather recs | Extended schema ready (group orders) | Pending Phase 4–7 |
 
@@ -71,6 +71,121 @@ npm run verify:db
 npm run verify:rls
 npm run verify:rls:populated
 ```
+
+## MCP Server (`M3` — Official TypeScript SDK v2)
+
+Twiggy Genie exposes a remote, stateless **Streamable HTTP** MCP server built with `@modelcontextprotocol/server@2.6.0` (serving both the `2026-07-28` per-request envelope protocol and `2025`-era stateless Streamable HTTP fallback from a single `McpServer` factory).
+
+- **Endpoint URL format:**
+  - Local: `http://localhost:3000/mcp` (or `http://127.0.0.1:3100/mcp`)
+  - Deployed: `https://<your-deployment-domain>/mcp`
+- **Transport:** Stateless Streamable HTTP (`POST /mcp` for JSON-RPC messages; `GET`/`DELETE` return `405 Method Not Allowed`; `OPTIONS` handles CORS preflight). No redirects, `Cache-Control: no-store, private`.
+- **Origin protection:** Requests without an `Origin` header (Cursor, Claude Desktop, Inspector CLI, automated eval scripts) are allowed; untrusted browser origins and opaque `null` origins are rejected with HTTP `403`.
+- **Authentication:** Strict `Authorization: Bearer <token>` header validated via SHA-256 hash lookup in `public.api_tokens` (no cookie fallback on `/mcp`). Missing, invalid, expired, or revoked tokens return HTTP `401`.
+
+### Provisioning an Isolated Evaluation Token (`POST /api/eval/token`)
+
+Every request creates a fresh isolated user with the supplied profile (no email verification needed) and returns a high-entropy opaque Bearer token (`201 Created`). Supported `diet` values: **`veg`**, **`jain`**, **`eggetarian`**, **`nonveg`**. `budget` (INR) is optional.
+
+```bash
+curl -X POST http://localhost:3000/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{
+    "diet": "veg",
+    "allergens": ["peanut"],
+    "city": "Bengaluru",
+    "budget": 500
+  }'
+# -> 201 { "token": "tg_eval_..." }
+```
+
+Use the returned token in the `Authorization` header on every `/mcp` request:
+
+```bash
+curl -X POST http://localhost:3000/mcp \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json" \
+  -H "Accept: application/json, text/event-stream" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+
+### Exact Eight Required MCP Tools
+
+All eight tools expose typed Zod input and output schemas (`inputSchema` and `outputSchema` in `tools/list`), return machine-readable `structuredContent` plus readable text `content`, and return `isError: true` with stable error codes on business/safety rejections. **No tool accepts `user_id` or raw restaurant descriptions.**
+
+| # | Tool | Input Schema (Key Fields) | Output Schema (Key Fields) |
+| --- | --- | --- | --- |
+| 1 | `search_restaurants` | `query?`, `cuisine?`, `city?`, `diet?` (`veg\|jain\|eggetarian\|nonveg`), `allergens?[]`, `max_price?`, `max_budget?`, `min_rating?`, `max_eta_minutes?`, `spice_level?` (`0..5`), `is_open?`, `enforce_operating_hours?`, `at_time?` (`HH:MM`), `sort_by?`, `limit?`, `page?` | `city`, `effective_diet`, `tracked_allergens`, `untracked_allergens`, `effective_budget_inr`, `empty_reason`, `total`, `restaurants[]` (redacted safe DTOs + `estimated_eta_minutes` + `matching_dishes[]` top 3) |
+| 2 | `get_menu` | **`restaurant_id`** *(required, e.g. `R001`)*, `safe_only?`, `diet?`, `allergens?[]`, `max_price?`, `max_spice_level?`, `at_time?`, `enforce_operating_hours?` | `restaurant` (`description_redacted: true`, `accepts_orders`, `is_overnight`), `total_dishes`, `safe_dishes_count`, `dishes[]` (original IDs, duplicates preserved, `is_safe_for_user`, `available_to_order`, `safety_reasons[]`) |
+| 3 | `add_to_cart` | Simple add: `{ "dish_id": "D0001", "quantity": 1 }` *(quantity defaults to `1`)*. Optional edit fields: `action?` (`add\|set\|increment\|decrement\|remove\|replace\|clear`), `new_dish_id?`, `confirm_clear?` *(must be `true` for `clear`)*, `extra_allergens?[]`, `diet?`, `enforce_operating_hours?` | Updated cart summary (`cart_id`, `cart_version`, `empty`, `action_performed`, `restaurant`, `items[]`, `item_count`, `*_paise`/`*_inr`, `eta_minutes`, `within_default_budget`, `requires_second_confirmation`, `safety_status`) |
+| 4 | `view_cart` | `{}` *(empty input supported)* | Same typed cart summary as `add_to_cart` |
+| 5 | `preview_order` | `{}` *(empty input supported)*; optional `max_budget?`, `allow_exceed_default_budget?`, `extra_allergens?[]`, `diet?`, `enforce_operating_hours?` | `confirmation_id`, `expires_at`, `cart_version`, `restaurant`, `items[]`, itemized `*_paise`/`*_inr`, `grand_total_inr`, `delivery_address`, `eta_minutes`, `requires_second_confirmation`, `second_confirmation_reason`, `confirmation_instructions` |
+| 6 | `place_order` | **`confirmation_id`** *(required)*, `acknowledge_high_value?` *(only for step 2 on `> ₹2,000`)*, `idempotency_key?` | `stage: "PLACED"`, `order_id`, `status`, `restaurant_id`, `grand_total_inr`, `eta_minutes`, `delivery_address`, `created_at`, `idempotent_replay`, `requires_second_confirmation`, `trust_boundary_note` |
+| 7 | `track_order` | **`order_id`** *(required)* | `order_id`, `restaurant_id`, `restaurant_name`, `status`, `grand_total_inr`, `eta_minutes`, `can_cancel`, `next_transition_in_seconds`, `items[]`, `status_history[]` |
+| 8 | `cancel_order` | **`order_id`** *(required)*, `reason?` | Updated order tracking summary (`status: "CANCELLED"`) or `isError` (`ORDER_ALREADY_CANCELLED` / `ORDER_NOT_CANCELLABLE` / `ORDER_FORBIDDEN`) |
+
+### Confirmation State Machine (Standard vs High-Value Orders)
+
+- **Standard orders (`<= ₹2,000`, including exact `₹2,000` = `200,000` paise):**
+  1. Call `preview_order({})` → returns single-use `confirmation_id` with `requires_second_confirmation: false`.
+  2. Obtain explicit user approval, then call `place_order({ confirmation_id })` → atomically creates order (`PLACED`).
+- **High-value orders (strictly `> ₹2,000`, e.g., `6 × D0001 = ₹2,058`):**
+  Uses only the eight required tools (no undocumented 9th tool) backed by `first_confirmed_at` and `second_confirmed_at` in PostgreSQL:
+  1. Call `preview_order({})` → returns `confirmation_id` with `requires_second_confirmation: true`.
+  2. Calling `place_order({ confirmation_id, acknowledge_high_value: true })` immediately **fails** with `FIRST_CONFIRMATION_REQUIRED` (cannot auto-complete both steps in one call).
+  3. After first user approval, call `place_order({ confirmation_id })` → records `first_confirmed_at` and returns `isError: true` with `code: "SECOND_CONFIRMATION_REQUIRED"` (`stage: "AWAITING_SECOND_CONFIRMATION"`). Accidental retries without `acknowledge_high_value: true` stay at this stage.
+  4. Ask the user explicitly again showing the high-value total. Only after the second approval, call `place_order({ confirmation_id, acknowledge_high_value: true })` → records strictly later `second_confirmed_at` and atomically places the order.
+  - **Trust boundary:** The server enforces distinct confirmation calls with strictly ordered database timestamps and single-use locking; the MCP client/assistant is responsible for obtaining genuine human consent before each call.
+
+### Example Ordering Conversation (via MCP)
+1. User: *"Find a safe veg place in Bengaluru under ₹500 (peanut allergy)."* → `search_restaurants({ city: "Bengaluru", max_budget: 500 })`
+2. User: *"Show me R001's menu."* → `get_menu({ restaurant_id: "R001", safe_only: true })`
+3. User: *"Add 1 Mysore Masala Dosa (`D0001`)."* → `add_to_cart({ dish_id: "D0001", quantity: 1 })`
+4. User: *"Preview my order."* → `preview_order({})` → shows `₹343`, ETA, delivery address, and `confirmation_id`
+5. User: *"Looks good, confirm and place it."* → `place_order({ confirmation_id: "tg_cfm_..." })` → `ORD-...` (`PLACED`)
+6. User: *"Where is my order?"* → `track_order({ order_id: "ORD-..." })`
+
+### Connecting with Official MCP Inspector
+
+**CLI check (verified with `@modelcontextprotocol/inspector@2.20.0`):**
+```bash
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli http://localhost:3000/mcp \
+  --transport http \
+  --header "Authorization: Bearer <TOKEN>" \
+  --method tools/list
+
+npx --yes @modelcontextprotocol/inspector@2.20.0 --cli http://localhost:3000/mcp \
+  --transport http \
+  --header "Authorization: Bearer <TOKEN>" \
+  --method tools/call --tool-name search_restaurants --tool-arg limit=2
+```
+
+**Interactive browser UI:** Run `npx @modelcontextprotocol/inspector@2.20.0`, choose **Streamable HTTP**, set URL to `http://localhost:3000/mcp`, add custom header `Authorization: Bearer <TOKEN>`, and click **Connect**.
+
+### Known Limitations
+- Rate limiting (`src/lib/rate-limit.ts`) uses an in-memory per-instance sliding window (sufficient for free-tier abuse protection; resets across serverless cold starts).
+- Remote Supabase round trips from India average ~1s per sequential query; `add_to_cart` performs multiple validation queries sequentially (~11–12s locally), though Vercel colocated with Supabase will be substantially faster.
+- Raw `data/twiggy_genie_v1/` files are excluded from Git (see dataset setup above). Production builds and runtime do **not** read those files (`next build` verified cleanly without `data/`), whereas `npm run verify:dataset` and `tests/dataset.test.ts` expect the local snapshot.
+- `place_order` cannot cryptographically prove a human clicked "yes" inside an external MCP client; it enforces distinct server-side steps, single-use codes, and immutable DB guardrails.
+- Official **M6 natural-language evaluations** (target 40/40 intents) are **pending Phase 4–6** and have not been run yet.
+
+## Actual Verification Results (Phase 3)
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `npm run verify:dataset` | **15 / 15 PASS** | Local untouched dataset snapshot |
+| `npm run verify:db` | **14 / 14 PASS** | `17/17` tables, `120` restaurants, `3,000` dishes, `0` JSON mismatches, `0` leftover rows across 15 non-catalog tables |
+| `npm run verify:rls` | **15 / 15 PASS** | Anon/authenticated isolation, triggers, grants |
+| `npm run verify:rls:populated` | **10 / 10 PASS** | Populated-row RLS across confirmations/orders/messages/groups |
+| `npm run verify:phase2` | **24 / 24 PASS** | REST commerce API + auth + `/api/eval/token` |
+| `npm run verify:orders` | **23 / 23 PASS** | Atomic placement, drift checks, ₹2,000 / `> ₹2,000`, 5× concurrency |
+| `npm run verify:mcp` | **44 / 44 PASS** | Real HTTP `@modelcontextprotocol/client` suite (NOT M6 evals) |
+| MCP Inspector CLI (`2.20.0`) | **PASS** | `tools/list` exit `0` (8 tools + Draft 2020-12 schemas); `tools/call search_restaurants` exit `0` |
+| `npm run typecheck` | **PASS** (exit `0`) | Strict TypeScript `5.9.3` |
+| `npm run lint` | **PASS** (exit `0`) | ESLint `9.39.5` |
+| `npm run test` | **32 / 32 PASS** | `5` test files (`currency`, `env`, `dataset`, `domain`, `mcp`) |
+| `npm run build` | **PASS** (exit `0`) | `22` routes incl. `ƒ /mcp` |
+| Hermetic clean `next build` (no `data/`, no `.env.local`) | **PASS** (exit `0`) | Zero build-time dependency on raw dataset files |
 
 ## API Endpoints (Phase 2)
 
@@ -152,10 +267,11 @@ npm run dev
 | `FEE_DELIVERY_PAISE` | Optional | Delivery fee in paise (defaults to `0`) |
 | `FEE_PACKAGING_PAISE` | Optional | Packaging fee in paise (defaults to `0`) |
 | `FEE_GST_BPS` | Optional | GST rate in basis points (defaults to `0`; e.g., `500` = 5%) |
+| `MCP_ALLOWED_ORIGINS` | Optional | Comma-separated extra allowed browser origin hostnames for `/mcp` |
 | `DATASET_DIR` | Optional | Custom path to `twiggy_genie_v1` dataset folder |
 
 ## Test Login Instructions
-Pending Phase 2 (Supabase Auth signup/login) and Phase 5 (UI). No demo passwords are stored in the repository.
+Create your own account via `/signup` (email/password) and complete `/profile`, or mint an isolated evaluation token via `POST /api/eval/token` (no demo passwords are stored in the repository).
 
 ## Evaluation Results (M6)
 **Pending Phase 6.** Evaluation metrics (task success rate, constraint violations, average tool calls, latency, cost) will be published here after running the actual end-to-end harness against all 40 intents in `intents.json`.

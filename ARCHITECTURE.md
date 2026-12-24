@@ -2,7 +2,7 @@
 
 > **Event:** India AI Open 2026 — Round 2, AI Engineer (Build) · Solo
 > **Submission Deadline:** 27 December 2026, 11:59 PM IST (live deployment kept active until 31 January 2027)
-> **Approved Stack:** Next.js App Router, TypeScript (strict), Tailwind CSS, shadcn/ui, Supabase PostgreSQL + Auth + RLS, Official MCP TypeScript SDK (`@modelcontextprotocol/sdk`), Google Gemini (`@ai-sdk/google`), Vercel AI SDK (`ai`, `@ai-sdk/react`), Zod, Vitest, Vercel.
+> **Approved Stack:** Next.js App Router, TypeScript (strict), Tailwind CSS, shadcn/ui, Supabase PostgreSQL + Auth + RLS, Official MCP TypeScript SDK v2 (`@modelcontextprotocol/server@2.6.0`, `@modelcontextprotocol/client@2.6.0`), Google Gemini (`@ai-sdk/google`), Vercel AI SDK (`ai`, `@ai-sdk/react`), Zod, Vitest, Vercel.
 > **Core Principle:** **Gemini handles language and multi-turn planning; deterministic TypeScript + PostgreSQL enforce safety, pricing, confirmations, permissions, and order state.**
 
 ---
@@ -20,7 +20,7 @@ flowchart TB
     subgraph NextServer["Next.js App Router Server"]
         ChatAPI["POST /api/chat (Vercel AI SDK + Gemini)"]
         CommerceAPI["Commerce REST API (/api/v1/*)"]
-        MCPRoute["POST /api/mcp -> rewritten/served at /mcp (Streamable HTTP + Bearer Auth)"]
+        MCPRoute["/mcp Route Handler (Stateless Streamable HTTP + Bearer Auth + Origin Check)"]
         EvalTokenAPI["POST /api/eval/token (Creates isolated eval user + Bearer token)"]
         AuthAPI["Auth & Profile API (/api/v1/profile, Supabase Auth SSR)"]
     end
@@ -145,23 +145,27 @@ erDiagram
 
 ---
 
-## 4. MCP Server Specification (`M3` — `@modelcontextprotocol/sdk`)
+## 4. MCP Server Specification (`M3` — `@modelcontextprotocol/server@2.6.0`)
 
-- **Endpoint:** **`/mcp`** (Streamable HTTP transport, served via `src/app/mcp/route.ts`).
-- **Auth:** `Authorization: Bearer <token>` — verified via SHA-256 hash lookup in `api_tokens` (rejecting missing, expired, or revoked tokens with `401`). Every request resolves to exactly one `profiles` row.
-- **Eval Provisioning Endpoint:** **`POST /api/eval/token`** — accepts `{ diet, allergens, city, budget }`, validates with Zod, creates a fresh isolated user (`is_eval_user = true`) with realistic city coordinates and default address, mints a Bearer token, stores only its SHA-256 hash, and returns `{ token }`.
-- **Exact 8 Required Tool Names:**
+- **Why SDK v2 (`@modelcontextprotocol/server@2.6.0` + `@modelcontextprotocol/client@2.6.0`) instead of v1 (`@modelcontextprotocol/sdk`)?** SDK v2 ships Web Standard handlers (`createMcpHandler`) with zero peer-dependency conflicts against `zod@4.6.7`, serves both the modern `2026-07-28` per-request envelope protocol and `2025`-era stateless Streamable HTTP fallback from one `McpServer` factory, and avoids mixing v1/v2 APIs.
+- **Endpoint:** **`/mcp`** (`src/app/mcp/route.ts`, `runtime = "nodejs"`, `dynamic = "force-dynamic"`, excluded from `src/proxy.ts` matcher so zero cookie refresh or redirects run on `/mcp`).
+- **Security Wrapper (`src/lib/mcp/security.ts`):** Uses official `originValidationResponse` (missing `Origin` allowed for non-browser clients; untrusted browser/`null` origins blocked with `403`), enforces `Cache-Control: no-store, private`, `Pragma: no-cache`, `X-Content-Type-Options: nosniff`, `Vary: Authorization, Origin`, CORS headers only for validated origins, and generous sliding-window rate limits (`240/min` authenticated, `120/min` unauthenticated).
+- **Auth:** Strict `Authorization: Bearer <token>` (no cookie fallback) — verified via SHA-256 hash lookup in `api_tokens` (rejecting missing, invalid, expired, or revoked tokens with `401`). A brand-new `McpServer` bound strictly to that single `profiles` row is built per HTTP request (zero cross-user shared mutable state).
+- **Shared Domain Layer:** Every MCP tool delegates directly to `src/lib/services/{catalog,cart,orders,audit}.ts` — `add_to_cart`, quantity updates, and cost-increasing replacements enforce `default_budget_paise` in `src/lib/services/cart.ts`, matching preview and atomic placement.
+- **Multi-step `place_order` State Machine (`> ₹2,000`):** Reuses the existing `first_confirmed_at` and `second_confirmed_at` DB columns via `getConfirmationStateForUser`, `recordFirstConfirmation`, `acknowledgeHighValueOrder`, and `placeOrder` without modifying `0003_atomic_order_placement.sql` or adding a 9th tool. Trust boundary: the server enforces distinct ordered steps and single-use locking; the MCP client must obtain genuine human consent before each call.
+- **Eval Provisioning Endpoint:** **`POST /api/eval/token`** — accepts `{ diet, allergens, city, budget? }`, validates with Zod, creates a fresh isolated user (`is_eval_user = true`) with realistic city coordinates and default address, mints a Bearer token, stores only its SHA-256 hash, and returns `{ token }`.
+- **Exact 8 Required Tool Names (Typed Zod v4 `inputSchema` + `outputSchema` in `src/lib/mcp/schemas.ts`):**
 
 | # | Tool Name | Key Responsibility |
 | --- | --- | --- |
-| 1 | `search_restaurants` | Filter by `city`, `cuisine`, `vegetarian`, `max_price`/`price_band`, `min_rating`, `max_eta_minutes`, `open_only`, `at_time`. Returns sanitized untrusted description metadata. |
-| 2 | `get_menu` | Fetch restaurant + all dishes by exact ID (e.g., `R001`), preserving duplicate dish names with distinct IDs, flagged with safety compatibility for the authenticated user. |
-| 3 | `add_to_cart` | Accepts exact `dish_id` (e.g., `D0001`) and `quantity`. Re-validates restaurant `is_open`, `diet`, `allergens`, and single-restaurant cart rule in backend code. Increments `carts.version`. |
-| 4 | `view_cart` | Returns current cart items, quantities, landed subtotal/fees/GST/total (paise + INR), ETA, budget check, and confirmation status. |
-| 5 | `preview_order` | Re-validates every item against user constraints + `is_open` + budget, computes landed total & ETA, flags `requires_second_confirmation` when `total_paise > 200000`, persists `order_confirmations` snapshot locked to `cart_version`, and returns a single-use **`confirmation_id`**. |
-| 6 | `place_order` | Requires valid, unexpired, unused **`confirmation_id`** matching authenticated `user_id` AND current `cart_version` (plus second confirmation if `> ₹2,000`). Re-validates constraints atomically in a transaction, creates `orders`, `order_items`, `order_status_events` (`PLACED`), marks confirmation used. |
+| 1 | `search_restaurants` | Filter by `city`, `query`, `cuisine`, `diet`, `allergens`, `max_price`/`max_budget`, `min_rating`, `max_eta_minutes`, `spice_level`, `is_open`, `enforce_operating_hours`, `at_time`, `sort_by`, `limit`, `page`. Returns redacted safe DTOs + top 3 matching safe dishes. |
+| 2 | `get_menu` | Fetch restaurant + all dishes by exact ID (e.g., `R001`), preserving duplicate dish names with distinct IDs, flagged with safety compatibility and `available_to_order` for the authenticated user. |
+| 3 | `add_to_cart` | Simple `{ dish_id, quantity? }` add plus optional explicit `action` (`add\|set\|increment\|decrement\|remove\|replace\|clear` with `confirm_clear=true` guard). Re-validates `is_open`, `diet`, `allergens`, budget, quantity bounds, and single-restaurant cart rule. Triggers bump `carts.version` and invalidate stale confirmations. |
+| 4 | `view_cart` | Supports `{}`. Returns current cart items, quantities, landed subtotal/fees/GST/total (paise + INR), ETA, budget check, safety status, and `requires_second_confirmation`. |
+| 5 | `preview_order` | Supports `{}`. Re-validates every item against user constraints + `is_open` + city + budget, computes landed total & ETA, flags `requires_second_confirmation` when `total_paise > 200000`, persists `order_confirmations` snapshot locked to `cart_version`, and returns a single-use **`confirmation_id`**. |
+| 6 | `place_order` | Requires valid, unexpired, unused **`confirmation_id`** matching authenticated `user_id` AND current `cart_version`. Standard orders (`<= ₹2,000`) place immediately; `> ₹2,000` orders enforce two separate calls (`SECOND_CONFIRMATION_REQUIRED` → `acknowledge_high_value: true`). Calls `public.place_order_atomic` for row locking, rollback safety, and idempotency. |
 | 7 | `track_order` | Returns current lifecycle state (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` or `CANCELLED`) + status event timeline for owner only. |
-| 8 | `cancel_order` | Cancels an order owned by the authenticated user if still in cancellable state (`PLACED` / `ACCEPTED`), recording a `CANCELLED` status event. |
+| 8 | `cancel_order` | Cancels an order owned by the authenticated user if still in cancellable state (`PLACED` / `ACCEPTED`), recording a `CANCELLED` status event; blocks duplicate and post-delivery cancels. |
 
 ---
 
