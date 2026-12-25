@@ -44,7 +44,11 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (request.nextUrl.pathname.startsWith("/profile") && !user) {
+  if (
+    (request.nextUrl.pathname.startsWith("/profile") ||
+      request.nextUrl.pathname.startsWith("/chat")) &&
+    !user
+  ) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", request.nextUrl.pathname);
     return NextResponse.redirect(loginUrl);
@@ -56,6 +60,7 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     "/profile/:path*",
+    "/chat/:path*",
     "/login",
     "/signup",
     "/((?!_next/static|_next/image|favicon.ico|api/|mcp(?:$|/)).*)",

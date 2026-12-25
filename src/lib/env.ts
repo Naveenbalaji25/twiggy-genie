@@ -39,8 +39,11 @@ const supabaseAdminEnvSchema = z.object({
   SUPABASE_SECRET_KEY: secretKeySchema,
 });
 
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
 const aiEnvSchema = z.object({
   GEMINI_API_KEY: z.string().trim().min(1),
+  GEMINI_MODEL: z.string().trim().min(1).default(DEFAULT_GEMINI_MODEL),
 });
 
 export type PublicEnv = z.infer<typeof publicEnvSchema>;
@@ -95,12 +98,18 @@ export function getAiEnv(source: EnvSource = process.env): AiEnv {
 
   const parsed = aiEnvSchema.safeParse({
     GEMINI_API_KEY: source.GEMINI_API_KEY,
+    GEMINI_MODEL: source.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
   });
 
   if (!parsed.success) {
     throw new Error(`Invalid AI environment variables: ${formatZodIssues(parsed.error)}`);
   }
   return parsed.data;
+}
+
+export function getGeminiModelName(source: EnvSource = process.env): string {
+  const raw = source.GEMINI_MODEL?.trim();
+  return raw && raw.length > 0 ? raw : DEFAULT_GEMINI_MODEL;
 }
 
 /** Check configuration readiness without throwing or leaking secret values. */

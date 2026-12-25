@@ -1,6 +1,6 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
-import { verifyBearerToken } from "@/lib/auth/tokens";
-import { extractClientIp, requireUserProfile } from "@/lib/auth/session";
+import { verifyBearerTokenWithProfile } from "@/lib/auth/tokens";
+import { extractClientIp } from "@/lib/auth/session";
 import { AppError } from "@/lib/domain/errors";
 import { createTwiggyMcpServer } from "@/lib/mcp/server";
 import {
@@ -70,11 +70,11 @@ async function handleMcpRequest(request: Request): Promise<Response> {
   }
 
   try {
-    const verified = await verifyBearerToken(rawToken);
+    const verified = await verifyBearerTokenWithProfile<ProfileRow>(rawToken);
     const rateLimited = checkMcpRateLimit(verified.tokenId, true);
     if (rateLimited) return withMcpSecurityHeaders(rateLimited, trustedOrigin);
 
-    const profile = await requireUserProfile(verified.userId);
+    const profile = verified.profile;
     const expiresAtSec = Math.floor(new Date(verified.expiresAt).getTime() / 1000);
 
     const response = await mcpHandler.fetch(request, {

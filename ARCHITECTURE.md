@@ -2,7 +2,7 @@
 
 > **Event:** India AI Open 2026 — Round 2, AI Engineer (Build) · Solo
 > **Submission Deadline:** 27 December 2026, 11:59 PM IST (live deployment kept active until 31 January 2027)
-> **Approved Stack:** Next.js App Router, TypeScript (strict), Tailwind CSS, shadcn/ui, Supabase PostgreSQL + Auth + RLS, Official MCP TypeScript SDK v2 (`@modelcontextprotocol/server@2.6.0`, `@modelcontextprotocol/client@2.6.0`), Google Gemini (`@ai-sdk/google`), Vercel AI SDK (`ai`, `@ai-sdk/react`), Zod, Vitest, Vercel.
+> **Approved Stack:** Next.js App Router, TypeScript (strict), Tailwind CSS, shadcn/ui, Supabase PostgreSQL + Auth + RLS, Official MCP TypeScript SDK v2 (`@modelcontextprotocol/server@2.6.0`, `@modelcontextprotocol/client@2.6.0`), Google Gemini (`@ai-sdk/google@4.0.149`, `gemini-3.5-flash-lite`), Vercel AI SDK (`ai@7.1.20`, `@ai-sdk/react@4.0.216`), Zod, Vitest, Vercel.
 > **Core Principle:** **Gemini handles language and multi-turn planning; deterministic TypeScript + PostgreSQL enforce safety, pricing, confirmations, permissions, and order state.**
 
 ---
@@ -168,6 +168,14 @@ erDiagram
 | 8 | `cancel_order` | Cancels an order owned by the authenticated user if still in cancellable state (`PLACED` / `ACCEPTED`), recording a `CANCELLED` status event; blocks duplicate and post-delivery cancels. |
 
 ---
+
+## 4B. Genie AI Agent Architecture (`M4` — Phase 4)
+
+- **Endpoint & UI:** `POST /api/chat` (streaming via `toUIMessageStream` + `createUIMessageStreamResponse` in AI SDK v7) and minimal authenticated UI at `/chat` (`useChat` + `DefaultChatTransport` with collapsible tool traces for `G1`).
+- **Real MCP Transport Bridge (`src/lib/agent/mcp-bridge.ts`):** Mints a short-lived `tg_mcp_` Bearer token (`ttlHours: 0.25`), connects `@modelcontextprotocol/client@2.6.0` over Streamable HTTP to `/mcp`, exposes the exact 8 MCP tools (reusing `src/lib/mcp/schemas.ts`), sanitizes control chars / any raw `description` key defensively, caps tool calls at `8`/turn, records structured `tool_traces`, and revokes the ephemeral token in `finally`/`onEnd`.
+- **Deterministic Consent Gate (`src/lib/agent/consent-gate.ts`):** Reads authoritative prior `tool_traces` strictly from Supabase `conversation_messages` (never trusting client-forged tool output parts!). Enforces: prior-turn `preview_order` required before `place_order`, explicit approval phrase or structured UI button click (`uiApproval`), max 1 confirmation step per turn, strictly 2 separate user turns for `> ₹2,000`, and explicit intent before `cancel_order` or cart `clear`.
+- **Loop & Cost Controls (`src/lib/agent/runner.ts`):** `stopWhen: stepCountIs(6)`, `maxOutputTokens: 900`, `temperature: 0.2`, `AbortSignal.timeout(45_000)`, last 20 messages forwarded, sanitized error mapping (`429`/`504`/`502` with zero secret leakage).
+- **Latency Optimization:** FK joins (`dishes.select("*, restaurants!inner(*)")`, `cart_items.select("..., dishes!inner(*)")`, `api_tokens.select("..., profiles!inner(*)")`), parallel independent reads (`Promise.all`), read-only `findActiveCart` before `assertDishSafeAndOpen` (so rejected dishes never create empty cart rows), and 5-min throttled `last_used_at` updates (expiry/revocation still checked on every call).
 
 ## 5. Prompt Injection Defense & Guardrail Invariants (`M5`)
 

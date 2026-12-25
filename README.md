@@ -13,8 +13,8 @@ Both our web chat agent and external MCP clients (via `/mcp` with Bearer auth) s
 
 ## Current Status
 
-**Phase 0, Phase 1, Phase 2 (`M1`, `M2`, `M5`, `POST /api/eval/token`), and Phase 3 (`M3` Official MCP Server at `/mcp`) are implemented and live-verified.**
-All three SQL migrations (`0001`, `0002`, `0003_atomic_order_placement.sql`) are applied in Supabase. The live database holds `120` restaurants, `3,000` dishes, and `0` leftover test rows across all 15 non-catalog tables. Genie AI agent (`M4`), full chat UI, M6 40-intent evaluations, and deployment follow in Phases 4–7. See [DEVELOPMENT_STATUS.md](./DEVELOPMENT_STATUS.md) and [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md).
+**Phases 0–4 (`M1`, `M2`, `M3`, `M4`, `M5`, `G1` streaming traces, and `POST /api/eval/token`) are implemented and live-verified.**
+All three SQL migrations (`0001`, `0002`, `0003_atomic_order_placement.sql`) are applied in Supabase. The live database holds `120` restaurants, `3,000` dishes, and `0` leftover test rows across all 15 non-catalog tables. Premium chat UI redesign, live SSE order tracking (`G3`), M6 40-intent evaluations, optional bonus features, and Vercel deployment follow in Phases 5–7. See [DEVELOPMENT_STATUS.md](./DEVELOPMENT_STATUS.md) and [IMPLEMENTATION_PLAN.md](./IMPLEMENTATION_PLAN.md).
 
 ## Feature Status Matrix
 
@@ -23,11 +23,13 @@ All three SQL migrations (`0001`, `0002`, `0003_atomic_order_placement.sql`) are
 | **M1** Auth & profile (veg/jain/eggetarian/nonveg, allergens, budget, coords) | **Completed & verified** | `/signup`, `/login`, `/profile`, `/api/v1/auth/*`, `/api/v1/profile` |
 | **M2** Commerce API (filters, ETA, closed check, order lifecycle) | **Completed & verified** | `/api/v1/restaurants`, `/menu`, `/cart/*`, `/orders/*` |
 | **M3** MCP server (`/mcp`, Streamable HTTP, Bearer auth, 8 tools, `/api/eval/token`) | **Completed & verified** | `@modelcontextprotocol/server@2.6.0`, `verify:mcp` **44/44 PASS**, MCP Inspector CLI **PASS** |
-| **M4** Genie AI agent (multi-turn, clarifications, preview, confirm) | Planned | Pending Phase 4 |
-| **M5** Guardrails (allergens, diet, budget, `> ₹2,000`, injection defense, confirmations) | **Completed & verified** | Shared domain layer + cart/preview/atomic RPC checks (`verify:orders` **23/23**, `verify:mcp` **44/44**) |
-| **M6** Evaluations (target 40/40 sample intents) | Pending | Not executed yet — MCP integration tests are **not** counted as M6 evals |
-| **G1–G3** Streaming tool traces, preference memory, SSE order tracking | Extended schema ready | Pending Phase 4–5 |
-| **Bonus** Voice, Hinglish, shared group links, time/weather recs | Extended schema ready (group orders) | Pending Phase 4–7 |
+| **M4** Genie AI agent (multi-turn, clarifications, preview, confirm) | **Completed & verified (minimal UI)** | `/api/chat` + `/chat` (`ai@7.1.20`, `@ai-sdk/google@4.0.149`, `gemini-3.5-flash-lite`), mocked tests **12/12**, live suite **7/7 PASS** |
+| **M5** Guardrails (allergens, diet, budget, `> ₹2,000`, injection defense, confirmations) | **Completed & verified** | Domain + `consent-gate.ts` + cart/preview/atomic RPC checks (`verify:orders` **23/23**, `verify:mcp` **44/44**) |
+| **M6** Evaluations (target 40/40 sample intents) | Pending | Reserved for Phase 6 — mock & Phase 4 live smoke tests are **not** M6 evals |
+| **G1** Streaming replies with readable tool-call traces | **Completed (functional UI)** | Collapsible tool traces rendered in `/chat` & persisted in `conversation_messages` |
+| **G2** Preference memory from past orders | Read-hook ready | Soft hints read from `user_preferences`; automatic post-order updates planned for Phase 5 |
+| **G3** Live order tracking pushed via SSE | Pending | Phase 5 (polling/track button works in `/chat` today) |
+| **Bonus** Voice, Hinglish, shared group links, time/weather recs | Hinglish/Tanglish prompt support active | Voice, group links, time/weather recs pending Phase 5–7 |
 
 ## Setup
 
@@ -169,6 +171,43 @@ npx --yes @modelcontextprotocol/inspector@2.20.0 --cli http://localhost:3000/mcp
 - `place_order` cannot cryptographically prove a human clicked "yes" inside an external MCP client; it enforces distinct server-side steps, single-use codes, and immutable DB guardrails.
 - Official **M6 natural-language evaluations** (target 40/40 intents) are **pending Phase 4–6** and have not been run yet.
 
+## Genie AI Agent (`M4` — Phase 4)
+
+- **Chat UI (minimal Phase 4 testing interface):** `http://localhost:3000/chat` (protected route; redirects unauthenticated visitors to `/login?next=/chat`).
+- **Chat API:** `POST /api/chat` (`runtime = "nodejs"`, `maxDuration = 60`, accepts Supabase SSR cookies **or** `Authorization: Bearer <token>`).
+- **Conversation History APIs:** `GET /api/v1/conversations` and `GET /api/v1/conversations/:id` (strictly scoped to authenticated `user_id`; cross-user access returns `403`).
+- **Model & SDK:** `ai@7.1.20`, `@ai-sdk/google@4.0.149`, `@ai-sdk/react@4.0.216`, default model **`gemini-3.5-flash-lite`** (verified HTTP `200` on free-tier quota; override with optional `GEMINI_MODEL`). `gemini-2.5-flash` returned HTTP `404` for this project key. Zero billing changes, zero paid fallback.
+- **Agent-to-MCP communication:** Every `POST /api/chat` turn mints an ephemeral 15-minute `tg_mcp_` Bearer token, connects `@modelcontextprotocol/client@2.6.0` over real Streamable HTTP to `/mcp`, executes only the exact 8 MCP tools, and revokes the token in `finally`/`onEnd`.
+- **Deterministic Consent Gate (`src/lib/agent/consent-gate.ts`):**
+  - Blocks `place_order` without a saved `preview_order` from an **earlier** persisted DB turn (`PREVIEW_REQUIRED_FIRST`).
+  - Blocks autonomous `place_order` during food/cart/question turns (`EXPLICIT_USER_CONSENT_REQUIRED`).
+  - Enforces **two separate user turns** for orders strictly `> ₹2,000` (`FIRST_CONFIRMATION_REQUIRED` / `ONE_CONFIRMATION_STEP_PER_TURN`), while exact `₹2,000` uses one confirmation.
+  - Requires explicit user intent or UI button for `cancel_order` and `add_to_cart({ action: "clear" })`.
+  - Bounds tool calls (`8`/turn), reasoning steps (`6`), output tokens (`900`), and timeout (`45s`).
+- **Latency Optimization (Measured DB Benchmarks):**
+  - `addToCart_D0001_new`: `6,423 ms` → **`2,335 ms`** (`2.75×` faster)
+  - `addToCart_D0001_existing`: `6,647 ms` → **`2,606 ms`** (`2.55×` faster)
+  - `viewCart`: `2,149 ms` → **`1,156 ms`** (`1.86×` faster)
+  - `clearCart`: `2,720 ms` → **`786 ms`** (`3.46×` faster)
+  - `/mcp` auth + profile: 3 sequential queries → **1 FK-joined query** (`verifyBearerTokenWithProfile`, 5-minute `last_used_at` write throttle; revocation & expiry still checked on 100% of calls).
+
+## Actual Verification Results (Phase 4)
+
+| Check | Result | Notes |
+| --- | --- | --- |
+| `npm run verify:dataset` | **15 / 15 PASS** | Local untouched dataset snapshot |
+| `npm run typecheck` | **PASS** (exit `0`) | Strict TypeScript `5.9.3` |
+| `npm run lint` | **PASS** (exit `0`) | ESLint `9.39.5` |
+| `npm run test` | **44 / 44 PASS** | `6` files (incl. `12` deterministic mocked Phase 4 tests) |
+| `npm run build` | **PASS** (exit `0`) | `26` routes incl. `/api/chat`, `/api/v1/conversations/*`, `/chat`, `/mcp` |
+| `npm run verify:agent:live` | **7 / 7 PASS** | Lean **live** `gemini-3.5-flash-lite` + real `/mcp` + `ORD-0BCDFF2892A1` (NOT M6 evals) |
+| `npm run verify:phase2` | **24 / 24 PASS** | REST commerce API + auth + `/api/eval/token` |
+| `npm run verify:orders` | **23 / 23 PASS** | Re-run after `findActiveCart` fix; exact ₹2,000, `> ₹2,000`, 5× concurrency |
+| `npm run verify:mcp` | **44 / 44 PASS** | Real HTTP `@modelcontextprotocol/client` (`566.3s`, NOT M6 evals) |
+| `npm run verify:rls` | **15 / 15 PASS** | Anon/authenticated isolation, triggers, grants |
+| `npm run verify:rls:populated` | **10 / 10 PASS** | Populated-row RLS isolation |
+| `npm run verify:db` | **14 / 14 PASS** | `17/17` tables, `120` restaurants, `3,000` dishes, `0` leftover rows across 15 non-catalog tables |
+
 ## Actual Verification Results (Phase 3)
 
 | Check | Result | Notes |
@@ -263,6 +302,7 @@ npm run dev
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Modern Supabase publishable key (`sb_publishable_...`; RLS-protected) |
 | `SUPABASE_SECRET_KEY` | Server-only | Modern Supabase secret key (`sb_secret_...`; backend mutations, seeding, MCP token checks) |
 | `GEMINI_API_KEY` | Server-only | Google Gemini API key (Phase 4+ agent & evals) |
+| `GEMINI_MODEL` | Optional | Gemini model override (defaults to `gemini-3.5-flash-lite`) |
 | `APP_TOKEN_SECRET` | Server-only | Signing secret (min 32 chars; generated locally in `.env.local`) |
 | `FEE_DELIVERY_PAISE` | Optional | Delivery fee in paise (defaults to `0`) |
 | `FEE_PACKAGING_PAISE` | Optional | Packaging fee in paise (defaults to `0`) |

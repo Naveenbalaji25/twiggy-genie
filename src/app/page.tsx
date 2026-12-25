@@ -9,10 +9,12 @@ export default function HomePage() {
   const statusItems = [
     { label: "Phase 0–1: Foundation, schema, RLS & 3,000 seeded dishes", ready: true },
     { label: "Phase 2: Auth, profile, guardrails, Commerce REST API & eval token", ready: true },
+    { label: "Phase 3: Official MCP Server (/mcp, Streamable HTTP, 8 tools)", ready: true },
+    { label: "Phase 4: Genie AI Agent (/chat, Vercel AI SDK + Gemini)", ready: env.geminiConfigured },
     { label: "Supabase Public Env Configured", ready: env.supabasePublicConfigured },
     { label: "Supabase Secret Env Configured", ready: env.supabaseAdminConfigured },
     { label: "App Token Secret Configured", ready: env.tokenSecretConfigured },
-    { label: "Gemini API Key (needed in Phase 4+)", ready: env.geminiConfigured },
+    { label: "Gemini API Key Configured", ready: env.geminiConfigured },
   ];
 
   return (
@@ -23,18 +25,24 @@ export default function HomePage() {
         </p>
         <h1 className="mt-2 text-3xl font-bold tracking-tight">Twiggy Genie</h1>
         <p className="mt-3 text-sm leading-6 text-[var(--muted)]">
-          Phase 2 (Authentication, Profile, Deterministic Safety Guardrails, Commerce REST
-          API, Order Confirmation & Lifecycle, and <code>POST /api/eval/token</code>) is
-          implemented. The MCP server (<code>/mcp</code>), Gemini AI agent, and full chat UI
-          follow in Phases 3–5.
+          Phases 0–4 (Supabase DB, Auth/Profile, Guardrails, Commerce API, Official MCP
+          Server at <code>/mcp</code>, and the functional Genie AI Agent at{" "}
+          <code>/chat</code>) are implemented. Full UI polish, M6 40-intent evals, and
+          deployment follow in Phases 5–7.
         </p>
 
         <div className="mt-5 flex flex-wrap gap-3">
           <Link
-            href="/signup"
+            href="/chat"
             className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
           >
-            Create account
+            Open Genie Chat
+          </Link>
+          <Link
+            href="/profile"
+            className="rounded-lg border border-[var(--border)] bg-white px-4 py-2 text-sm font-medium hover:bg-stone-50"
+          >
+            Profile & safeguards
           </Link>
           <Link
             href="/login"
@@ -43,10 +51,10 @@ export default function HomePage() {
             Sign in
           </Link>
           <Link
-            href="/profile"
+            href="/signup"
             className="rounded-lg border border-[var(--border)] bg-white px-4 py-2 text-sm font-medium hover:bg-stone-50"
           >
-            Profile & safeguards
+            Create account
           </Link>
         </div>
 
