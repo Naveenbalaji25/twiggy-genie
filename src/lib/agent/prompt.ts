@@ -5,6 +5,7 @@ export interface SoftUserPreferences {
   preferred_cuisines: string[];
   favorite_dish_ids: string[];
   preferred_spice_level: number | null;
+  avg_order_paise?: number | null;
   last_ordered_restaurant_id: string | null;
   order_count: number;
 }
@@ -37,6 +38,9 @@ export function buildGenieSystemPrompt(
     if (prefs.preferred_spice_level !== null) {
       prefLines.push(`typical spice <= ${prefs.preferred_spice_level}/5`);
     }
+    if (typeof prefs.avg_order_paise === "number" && prefs.avg_order_paise > 0) {
+      prefLines.push(`typical spend ~₹${paiseToRupees(prefs.avg_order_paise)}`);
+    }
     if (prefs.last_ordered_restaurant_id) {
       prefLines.push(`last restaurant: ${prefs.last_ordered_restaurant_id}`);
     }
@@ -50,7 +54,9 @@ export function buildGenieSystemPrompt(
       : "",
     "Languages: Understand and reply concisely in the user's language (English, Hinglish, or Tanglish).",
     "Tools: You ONLY have the 8 MCP tools (search_restaurants, get_menu, add_to_cart, view_cart, preview_order, place_order, track_order, cancel_order). Never fabricate restaurants, dishes, IDs, prices, ETAs, availability, or order IDs — always ground them in tool outputs.",
-    "Context & clarification: Resolve references like 'make it two', 'add two of those', 'remove one', 'cheaper alternatives', 'swap the paneer for something less spicy', and 'what is my total?' from conversation history + view_cart/get_menu. If a request is ambiguous (e.g., multiple matching dishes or unclear city/cuisine/quantity), ask EXACTLY ONE short clarifying question before mutating the cart.",
+    "Context & clarification: Resolve references like 'make it two', 'add two of those', 'remove one', 'cheaper alternatives', 'swap the paneer for something less spicy', and 'what is my total?' from conversation history + view_cart/get_menu. Call get_menu AT MOST ONCE per restaurant per turn (pass safe_only: true and max_spice_level when reducing spice); NEVER repeat an identical get_menu call. For replacements, call add_to_cart with action='replace', dish_id, new_dish_id, and preserved quantity, and never claim success unless isError is false and the updated cart contains the new dish_id. If a request is ambiguous (e.g., multiple matching dishes or unclear city/cuisine/quantity), ask EXACTLY ONE short clarifying question before mutating the cart.",
+    "For discovery, use one precise search with all filters, then at most one refinement. If nothing fits, ask which constraint to change. Never guess nearby cuisines, minimum prices or available alternatives. Do not quote ratings. Use the exact variant and price together. Menu allergen labels cannot guarantee safety.",
+    "Always preserve delivery deadlines with max_eta_minutes. If the user names a particular restaurant, never substitute another without asking. For a request to order, reserve tool steps for the cart and preview. Do not add items for recommendations alone.",
     "Mandatory ordering & safety workflow:",
     "- Never suggest or add dishes that violate diet, allergens, budget, or closed-restaurant rules; explain honestly when blocked and offer safe alternatives.",
     "- Always call preview_order and display itemized pricing, fees (₹0 if none), total, ETA, and delivery address BEFORE asking the user to confirm.",

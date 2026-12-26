@@ -1,6 +1,6 @@
 # Development Status — Twiggy Genie
 
-> Last updated: 2026-12-24 (IST)
+> Last updated 2026-12-26 (IST)
 > Submission deadline: **27 December 2026, 11:59 PM IST** (live deployment required until **31 January 2027**)
 
 ## Phase Progress
@@ -13,9 +13,9 @@
 | **Phase 2** | Auth, Profile, Guardrails, Commerce REST API, Atomic Orders & `/api/eval/token` | **Completed & Live-Verified** | Migration `0003_atomic_order_placement.sql` (reviewed & hardened) applied; genuine two-step approval (`first_confirmed_at < second_confirmed_at`) and `RESTAURANT_CITY_MISMATCH` aligned. **`verify:phase2`: 24/24 PASS, `verify:orders`: 23/23 PASS.** |
 | **Phase 3** | Official MCP Server (`/mcp`, 8 tools, SDK v2, Inspector & 44-scenario suite) | **Completed & Live-Verified** | `@modelcontextprotocol/server@2.6.0` + `client@2.6.0`, stateless Streamable HTTP, strict Bearer auth & Origin check. **`verify:mcp`: 44/44 PASS**, MCP Inspector CLI **PASS**, hermetic clean build **PASS** (no `data/`). |
 | **Phase 4** | Genie AI Agent (`M4`, `/api/chat`, `/chat`, `G1` traces, latency opt) | **Completed & Live-Verified** | `ai@7.1.20` + `@ai-sdk/google@4.0.149` + `gemini-3.5-flash-lite`; real HTTP `/mcp` bridge + deterministic `consent-gate.ts`; `addToCart` `2.75×` faster; mocked tests **12/12**, live suite **7/7 PASS**. |
-| **Phase 5** | Full Frontend UI Redesign, `G2` Auto-Memory & `G3` SSE Live Tracking | Not started | Ready to start on approval. |
-| **Phase 6** | M6 Evaluation Harness (40 intents) | Not started | Awaits Phase 5 (Phase 4 smoke tests are separate from M6). |
-| **Phase 7** | Optional Bonus, Vercel Deploy & Walkthrough | Not started | Awaits Phases 5–6. |
+| **Phase 5** | UI, contextual swaps, G2 memory and G3 tracking | Local verification complete | See [evidence and remaining live checks](PHASE5.md). |
+| **Phase 6** | M6 Evaluation Harness (40 intents) | Reviewed | 31 of 40 passed. Follow-up results are separate. |
+| **Phase 7** | Optional Bonus, Vercel Deploy & Walkthrough | Preparation | Documentation prepared. Public URL and submission pending. |
 
 ## Final Phase 2 Verification Results (2026-12-22)
 - `npm run verify:dataset`: **PASS (`15 / 15`)**
@@ -68,6 +68,6 @@
 - **Hermetic clean `next build`** (root `data/` and `.env.local` absent): **PASS** (exit `0`)
 
 ## Remaining Items (Before Submission)
-- Implement Phase 5 (premium chat UI redesign, automatic `user_preferences` updates on order placement, SSE live order tracking push `G3`).
-- Implement Phase 6 (M6 full 40-intent evaluation harness + honest metrics table in `README.md`).
+- Check the Windows integration, hosted Supabase isolation and live chat before submission.
+- Verify the public repository excludes credentials, private outputs and raw competition files.
 - Implement optional Phase 7 bonus features (voice ordering, shared group-order links, time/weather recommendations), push to public GitHub once restriction lifts, deploy to Vercel, and verify live incognito URL before **27 Dec 2026, 11:59 PM IST**.

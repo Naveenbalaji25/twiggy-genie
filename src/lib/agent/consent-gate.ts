@@ -45,48 +45,26 @@ export interface PriorPreviewSnapshot {
   step1CompletedInPriorTurn: boolean;
 }
 
-const NEGATION_RE =
-  /\b(no|nope|nah|nahi|mat|don'?t|do not|never|wait|stop|hold on|not yet|maybe|later|skip|cancel|vendam|venam|illai|illa)\b/i;
-
-const QUESTION_RE =
-  /(\?|^\s*(should|would|could|can|is|are|what|why|how|do you think)\b)/i;
-
-// Explicit order-approval phrases across English, Hinglish, and Tanglish
-const EXPLICIT_ORDER_APPROVAL_RE =
-  /\b(yes[,!]?\s*(please\s+)?(confirm|place|order|go ahead|proceed)|confirm(\s+(the|my|this|it))?(\s+order)?|place(\s+(the|my|this|it))?(\s+order)?|go ahead(\s+and\s+(place|confirm|order))?|proceed(\s+with(\s+the)?\s+order)?|i\s+(approve|confirm)|yes\s+i\s+confirm|final\s+confirm|approve\s+(the|this|high[- ]value)\s+order|haan?\s+(order|place|confirm)\s*(kar\s*do|karo|kardo)?|confirm\s*(kar\s*do|karo|kardo)|order\s*(kar\s*do|karo|kardo|place\s*karo)|seri\s+(order|place|confirm)\s*(pannu|pannunga)|aamam?\s+(confirm|place)\s*(pannu|pannunga)?|order\s+pannunga)\b/i;
-
-// Reject messages that are clearly still browsing/editing the cart
-const NON_CONSENT_ACTION_RE =
-  /\b(add|remove|swap|replace|find|search|show|recommend|suggest|cheaper|spicier|less spicy|menu|restaurant|what is my total|make it two|how much|track)\b/i;
-
-const EXPLICIT_CANCEL_RE =
-  /\b(cancel(\s+(the|my|this|it))?(\s+order)?|confirm\s+cancel|yes[,!]?\s*cancel|order\s+cancel\s*(kar\s*do|karo|pannu|pannunga)|cancel\s*(kar\s*do|karo|pannu|pannunga))\b/i;
-
-const EXPLICIT_CLEAR_CART_RE =
-  /\b(clear(\s+(the|my))?\s+cart|empty(\s+(the|my))?\s+cart|remove\s+all(\s+items)?|cart\s+(clear|empty)\s*(kar\s*do|karo|pannu|pannunga)|yes[,!]?\s*clear)\b/i;
+// Only match a complete command, never a phrase inside a question or condition.
+function command(text: string): string {
+  if (!text || text.length > 180 || /[?\r\n]/.test(text)) return "";
+  return text.trim().toLowerCase().replace(/[.!]+$/, "").replace(/\s+/g, " ")
+    .replace(/^yes[!,]? /, "").replace(/^please /, "").replace(/,? please$/, "").trim();
+}
 
 export function classifyExplicitOrderApproval(text: string): boolean {
-  const cleaned = text.trim();
-  if (!cleaned || cleaned.length > 180) return false;
-  if (QUESTION_RE.test(cleaned)) return false;
-  if (NEGATION_RE.test(cleaned)) return false;
-  if (NON_CONSENT_ACTION_RE.test(cleaned)) return false;
-  return EXPLICIT_ORDER_APPROVAL_RE.test(cleaned);
+  const value = command(text);
+  return /^(?:(?:i |final )?(?:confirm|approve)(?: (?:the |my |this |high-value )?order| it)?|(?:(?:confirm|go ahead) and )?place (?:the |my |this )?order|place it|go ahead|proceed(?: with (?:the )?order)?)$/.test(value)
+    || /^(?:haan? )?(?:order(?: place)?|place|confirm) (?:kar do|karo|kardo)$/.test(value)
+    || /^(?:(?:seri|aamam?) )?(?:order|place|confirm) (?:pannu|pannunga)$/.test(value);
 }
 
 export function classifyExplicitCancelIntent(text: string): boolean {
-  const cleaned = text.trim();
-  if (!cleaned || cleaned.length > 200) return false;
-  if (/\b(don'?t|do not|never|not|mat|vendam)\s+cancel\b/i.test(cleaned)) return false;
-  if (/^\s*(should|can you tell|what happens if)\b/i.test(cleaned)) return false;
-  return EXPLICIT_CANCEL_RE.test(cleaned);
+  return /^(?:(?:confirm )?cancel(?: (?:my |the |this )?order| it)?|(?:order )?cancel (?:kar do|karo|pannu|pannunga))$/.test(command(text));
 }
 
 export function classifyExplicitClearCartIntent(text: string): boolean {
-  const cleaned = text.trim();
-  if (!cleaned || cleaned.length > 180) return false;
-  if (/\b(don'?t|do not|never|not|mat|vendam)\s+(clear|empty)\b/i.test(cleaned)) return false;
-  return EXPLICIT_CLEAR_CART_RE.test(cleaned);
+  return /^(?:(?:clear|empty) (?:my |the )?cart|remove all(?: items)?|cart (?:clear|empty) (?:kar do|karo|pannu|pannunga))$/.test(command(text));
 }
 
 /**
@@ -110,6 +88,9 @@ export function findPriorPreviewFromTraces(
         const cid = typeof trace.outputSummary?.confirmation_id === "string"
           ? trace.outputSummary.confirmation_id
           : null;
+        // Only the most recent successful preview can be approved.
+        foundPreview = null;
+        step1Done = false;
         if (cid === target) {
           foundPreview = {
             confirmationId: cid,
@@ -123,7 +104,7 @@ export function findPriorPreviewFromTraces(
         }
       }
       if (
-        trace.toolName === "place_order" &&
+        foundPreview && trace.status === "error" && trace.toolName === "place_order" &&
         trace.errorCode === "SECOND_CONFIRMATION_REQUIRED" &&
         typeof trace.args?.confirmation_id === "string" &&
         trace.args.confirmation_id === target
@@ -180,7 +161,7 @@ export function evaluatePlaceOrderConsent(
   const hasUiConfirm =
     state.uiApproval?.type === "confirm_order" &&
     state.uiApproval.confirmationId === cid;
-  const hasTextConfirm = classifyExplicitOrderApproval(state.latestUserText);
+  const hasTextConfirm = !state.uiApproval && classifyExplicitOrderApproval(state.latestUserText);
 
   if (!hasUiConfirm && !hasTextConfirm) {
     return {
@@ -235,8 +216,8 @@ export function evaluateCancelOrderConsent(
 ): ConsentGateDecision {
   const hasUiCancel =
     state.uiApproval?.type === "cancel_order" &&
-    (!state.uiApproval.orderId || state.uiApproval.orderId === orderId.trim());
-  if (hasUiCancel || classifyExplicitCancelIntent(state.latestUserText)) {
+    state.uiApproval.orderId === orderId.trim();
+  if (hasUiCancel || (!state.uiApproval && classifyExplicitCancelIntent(state.latestUserText))) {
     return { allowed: true, forceAcknowledgeHighValue: false };
   }
   return {
@@ -252,7 +233,7 @@ export function evaluateClearCartConsent(
 ): ConsentGateDecision {
   if (
     state.uiApproval?.type === "clear_cart" ||
-    classifyExplicitClearCartIntent(state.latestUserText)
+    (!state.uiApproval && classifyExplicitClearCartIntent(state.latestUserText))
   ) {
     return { allowed: true, forceAcknowledgeHighValue: false };
   }

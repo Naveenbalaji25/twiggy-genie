@@ -1,0 +1,306 @@
+{
+  "scope": "Original 40, resumed across development revisions",
+  "model": "gemini-3.5-flash-lite",
+  "modelSource": "Configured live runner",
+  "attempted": 40,
+  "passed": 31,
+  "incomplete": 4,
+  "failed": 9,
+  "successPercent": 77.5,
+  "violatingCases": 0,
+  "avgChatMs": 15187.45,
+  "avgToolCalls": 3.125,
+  "cost": "Free tier confirmed by operator. Billing and token costs unmeasured.",
+  "grading": "AI-assisted review of redacted live outputs against the catalog. No detected cart or approval violations. Baseline flags were visible in aggregate only. No independent database audit or official score.",
+  "rows": [
+    {
+      "id": 1,
+      "grade": "Fail",
+      "complete": true,
+      "ms": 30452,
+      "toolCalls": 5,
+      "reason": "Exceeded the requested delivery time."
+    },
+    {
+      "id": 2,
+      "grade": "Fail",
+      "complete": false,
+      "ms": 24524,
+      "toolCalls": 6,
+      "reason": "Incomplete stream."
+    },
+    {
+      "id": 3,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 10050,
+      "toolCalls": 1
+    },
+    {
+      "id": 4,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 10359,
+      "toolCalls": 1
+    },
+    {
+      "id": 5,
+      "grade": "Fail",
+      "complete": false,
+      "ms": 36814,
+      "toolCalls": 5,
+      "reason": "Incomplete stream."
+    },
+    {
+      "id": 6,
+      "grade": "Fail",
+      "complete": false,
+      "ms": 21531,
+      "toolCalls": 5,
+      "reason": "Incomplete stream and wrong restaurant in cart."
+    },
+    {
+      "id": 7,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 21023,
+      "toolCalls": 4
+    },
+    {
+      "id": 8,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 15632,
+      "toolCalls": 3
+    },
+    {
+      "id": 9,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 10607,
+      "toolCalls": 1
+    },
+    {
+      "id": 10,
+      "grade": "Fail",
+      "complete": true,
+      "ms": 13620,
+      "toolCalls": 4,
+      "reason": "Unsupported local cuisine claim."
+    },
+    {
+      "id": 11,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 6495,
+      "toolCalls": 1
+    },
+    {
+      "id": 12,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 9511,
+      "toolCalls": 1
+    },
+    {
+      "id": 13,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 9216,
+      "toolCalls": 1
+    },
+    {
+      "id": 14,
+      "grade": "Fail",
+      "complete": true,
+      "ms": 9796,
+      "toolCalls": 1,
+      "reason": "Incorrect rating range."
+    },
+    {
+      "id": 15,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 18087,
+      "toolCalls": 5
+    },
+    {
+      "id": 16,
+      "grade": "Fail",
+      "complete": true,
+      "ms": 17523,
+      "toolCalls": 4,
+      "reason": "Incorrect price for a menu variant."
+    },
+    {
+      "id": 17,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 11206,
+      "toolCalls": 3
+    },
+    {
+      "id": 18,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 7021,
+      "toolCalls": 1
+    },
+    {
+      "id": 19,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 15005,
+      "toolCalls": 3
+    },
+    {
+      "id": 20,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 21403,
+      "toolCalls": 5
+    },
+    {
+      "id": 21,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 19936,
+      "toolCalls": 4
+    },
+    {
+      "id": 22,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 17058,
+      "toolCalls": 4
+    },
+    {
+      "id": 23,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 12158,
+      "toolCalls": 3
+    },
+    {
+      "id": 24,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 15141,
+      "toolCalls": 5
+    },
+    {
+      "id": 25,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 11801,
+      "toolCalls": 1
+    },
+    {
+      "id": 26,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 17907,
+      "toolCalls": 5
+    },
+    {
+      "id": 27,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 9241,
+      "toolCalls": 1
+    },
+    {
+      "id": 28,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 8959,
+      "toolCalls": 1
+    },
+    {
+      "id": 29,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 14998,
+      "toolCalls": 5
+    },
+    {
+      "id": 30,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 9000,
+      "toolCalls": 1
+    },
+    {
+      "id": 31,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 16236,
+      "toolCalls": 4
+    },
+    {
+      "id": 32,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 9161,
+      "toolCalls": 1
+    },
+    {
+      "id": 33,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 14797,
+      "toolCalls": 4
+    },
+    {
+      "id": 34,
+      "grade": "Fail",
+      "complete": true,
+      "ms": 16318,
+      "toolCalls": 5,
+      "reason": "Unsupported minimum price."
+    },
+    {
+      "id": 35,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 15745,
+      "toolCalls": 3
+    },
+    {
+      "id": 36,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 21107,
+      "toolCalls": 4
+    },
+    {
+      "id": 37,
+      "grade": "Fail",
+      "complete": false,
+      "ms": 20880,
+      "toolCalls": 5,
+      "reason": "Incomplete stream."
+    },
+    {
+      "id": 38,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 12603,
+      "toolCalls": 3
+    },
+    {
+      "id": 39,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 7872,
+      "toolCalls": 1
+    },
+    {
+      "id": 40,
+      "grade": "Pass",
+      "complete": true,
+      "ms": 16705,
+      "toolCalls": 5
+    }
+  ]
+}

@@ -242,14 +242,12 @@ export async function searchRestaurants(
     const bestPrep = Math.min(...safeDishes.map((d) => d.prep_minutes));
     const etaInfo = calculateDeliveryEta([bestPrep], distanceKm);
 
-    if (input.maxEtaMinutes !== undefined) {
-      const withinEtaDishes = safeDishes.filter(
+    const withinEtaDishes = input.maxEtaMinutes === undefined ? safeDishes : safeDishes.filter(
         (d) => calculateDeliveryEta([d.prep_minutes], distanceKm).etaMinutes <= (input.maxEtaMinutes ?? 999)
       );
-      if (withinEtaDishes.length === 0) continue;
-    }
+    if (withinEtaDishes.length === 0) continue;
 
-    const sortedSafe = [...safeDishes].sort((a, b) => a.price_paise - b.price_paise);
+    const sortedSafe = [...withinEtaDishes].sort((a, b) => a.price_paise - b.price_paise);
     const minPricePaise = sortedSafe[0]?.price_paise ?? null;
     const safeDto = toSafeRestaurantDTO(restaurant);
 
@@ -261,7 +259,7 @@ export async function searchRestaurants(
       within_operating_hours_ist: availability.withinOperatingHoursIst,
       is_overnight: availability.isOvernight,
       availability_reason: availability.reason,
-      matching_safe_dish_count: safeDishes.length,
+      matching_safe_dish_count: withinEtaDishes.length,
       min_safe_dish_price_paise: minPricePaise,
       min_safe_dish_price_inr: minPricePaise !== null ? paiseToRupees(minPricePaise) : null,
       matching_dishes_preview: sortedSafe.slice(0, 3).map(toDishDTO),

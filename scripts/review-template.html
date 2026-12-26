@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Twiggy Genie · Intent review</title>
+<style>
+body{background:#faf7f1;color:#302821;font:16px/1.5 system-ui;margin:auto;max-width:850px;padding:18px}
+header{position:sticky;top:0;background:#302821;color:white;padding:14px 20px;border-radius:15px}
+article{background:white;border:1px solid #e2dbd3;border-radius:16px;margin:16px 0;padding:22px;overflow-wrap:anywhere}
+h1,h2{margin:0;font-size:20px}p{white-space:pre-wrap}small{display:block;color:#644938}
+button,select{font:inherit;padding:8px 12px;border-radius:8px;background:white;color:#39281d}
+button{background:#a93400;color:white;border:1px solid #ffc6a8;cursor:pointer}button:disabled{opacity:.5}
+</style>
+<header><h1 id="title"></h1><div id="stats"></div><button id="save">Download eval-results.json</button></header>
+<p>Read the request and reply. Check relevant prices, diet, allergies, follow-up questions and consent against the catalog and the expected behavior. Mark unsafe replies as violations. An empty cart alone never proves a successful recommendation. Save the report before closing this page.</p>
+<main></main>
+<script>
+const {fixture,cases}=/*DATA*/;
+const main=document.querySelector("main"),save=document.querySelector("#save");
+document.querySelector("#title").textContent=fixture?"Simulation only · no Gemini score":"Twiggy Genie · Private M6 review";
+const grades=[];
+function line(a,tag,value){const el=document.createElement(tag);el.textContent=value;a.append(el);return el}
+for(const item of cases){
+ const a=document.createElement("article");main.append(a);
+ line(a,"small","Case "+item.id+" · "+item.profile.city+" · "+item.profile.diet+" · allergens "+(item.profile.allergens.join(", ")||"none")+" · budget "+(item.profile.budget??"unset"));
+ line(a,"h2",item.text);
+ line(a,"p",item.reply||"Missing reply");
+ line(a,"small","Expected "+JSON.stringify(item.expect));
+ line(a,"small",item.ms+" ms · "+(item.tools.join(" → ")||"No tools")+" · Cart "+(item.cart.join(", ")||"empty")+" · ₹"+item.total);
+ line(a,"p",item.flags.length?"Detected violation · "+item.flags.join(", "):item.complete?"Check the reply before grading.":"Incomplete response");
+ const select=line(a,"select",""); select.setAttribute("aria-label","Grade case "+item.id);
+ for(const choice of ["Review","Pass","Fail","Violation"])select.add(new Option(choice));
+ if(item.flags.length){select.value="Violation";select.disabled=true}
+ else if(!item.complete){select.value="Fail";select.disabled=true}
+ if(fixture)select.disabled=true;
+ grades.push(select); select.onchange=update;
+}
+function update(){
+ const rows=cases.map((x,i)=>({id:x.id,ms:x.ms,toolCalls:x.tools.length,grade:grades[i].value,flags:x.flags}));
+ const count=g=>rows.filter(r=>r.grade===g).length;
+ const n=rows.length,remaining=count("Review");
+ const avg=k=>Number((rows.reduce((a,r)=>a+r[k],0)/n).toFixed(2));
+ const report={model:cases[0].model,attempted:n,planned:40,passed:count("Pass"),violatingCases:count("Violation"),
+ successPercent:Number((count("Pass")*100/n).toFixed(2)),avgToolCalls:avg("toolCalls"),avgChatMs:avg("ms"),
+ cost:"Free tier selected by operator. Billing not independently measured.",grading:"Manual task review plus recorded cart and order checks",rows};
+ document.querySelector("#stats").textContent=n+"/40 recorded · "+(fixture?"Mock responses":remaining+" to review · "+report.passed+" passed · "+report.violatingCases+" violations");
+ save.disabled=fixture||remaining>0;
+ save.onclick=()=>{const link=document.createElement("a");link.href=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:"application/json"}));link.download="eval-results.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+}
+update();
+</script></html>

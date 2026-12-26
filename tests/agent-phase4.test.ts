@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { simulateReadableStream } from "ai";
+import { tool, jsonSchema, simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import {
   classifyExplicitCancelIntent,
@@ -208,6 +208,20 @@ describe("Phase 4 deterministic consent gate (English / Hinglish / Tanglish)", (
       }
     );
     expect(step2).toEqual({ allowed: true, forceAcknowledgeHighValue: true });
+
+    // Retrying UI step 1 after step 1 already completed must stay blocked
+    const retryStep1 = evaluatePlaceOrderConsent(
+      { confirmation_id: "tg_cfm_hv" },
+      {
+        confirmationStepsExecutedThisTurn: 0,
+        previewCalledThisTurn: false,
+        latestUserText: "",
+        uiApproval: { type: "confirm_order", confirmationId: "tg_cfm_hv", step: 1 },
+        priorTracesByTurn: withStep1Persisted,
+      }
+    );
+    expect(retryStep1.allowed).toBe(false);
+    if (!retryStep1.allowed) expect(retryStep1.code).toBe("SECOND_CONFIRMATION_REQUIRED");
   });
 
   it("blocks cancel_order and clear_cart without explicit user intent or UI approval", () => {
@@ -307,7 +321,11 @@ describe("Phase 4 guarded MCP tool bridge (mocked invoker)", () => {
     const exec = tools.search_restaurants!.execute!;
     let last: Record<string, unknown> = {};
     for (let i = 0; i <= MAX_TOOL_CALLS_PER_TURN; i++) {
-      last = (await exec({}, { toolCallId: `c${i}`, messages: [], context: {} })) as Record<string, unknown>;
+      // Distinct queries so this verifies the call cap independently of read deduplication
+      last = (await exec(
+        { query: `dish-${i}` },
+        { toolCallId: `c${i}`, messages: [], context: {} }
+      )) as Record<string, unknown>;
     }
     expect(invoker).toHaveBeenCalledTimes(MAX_TOOL_CALLS_PER_TURN);
     expect(last.isError).toBe(true);
@@ -378,6 +396,38 @@ describe("Phase 4 streaming agent runner (MockLanguageModelV4) & error hygiene",
       text += chunk;
     }
     expect(text).toBe("Found safe veg options in Bengaluru!");
+  });
+
+  it("reserves a response step even when the model keeps requesting tools", async () => {
+    let calls = 0;
+    let executed = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async ({ tools, toolChoice }) => {
+        calls++;
+        const canCall = Boolean(tools?.length && toolChoice?.type !== "none");
+        return { stream: simulateReadableStream({
+          chunks: [
+            ...(canCall ? [
+              { type: "tool-call" as const, toolCallId: "call"+calls, toolName: "lookup", input: "{}" },
+            ] : [
+              { type: "text-start" as const, id: "a" },
+              { type: "text-delta" as const, id: "a", delta: "Here are the results." },
+              { type: "text-end" as const, id: "a" },
+            ]),
+            { type: "finish", finishReason: { unified: canCall ? "tool-calls" : "stop", raw: "stop" },
+              usage: {inputTokens:{total:1,noCache:1,cacheRead:0,cacheWrite:0},outputTokens:{total:1,text:1,reasoning:0}} },
+          ],
+        }) };
+      },
+    });
+    const result = runGenieStream({
+      model, profile: MOCK_PROFILE, messages: [{ role: "user", content: "Find dinner" }],
+      tools: { lookup: tool({ inputSchema: jsonSchema<Record<string, never>>({type:"object"}),
+        execute: async () => { executed++; return { count: 1 }; } }) },
+    });
+    let reply = "";
+    for await (const text of result.textStream) reply += text;
+    expect([calls, executed, reply]).toEqual([6, 5, "Here are the results."]);
   });
 
   it("handles mocked Gemini 429 rate-limit, timeout, and auth errors safely without leaking secrets", () => {

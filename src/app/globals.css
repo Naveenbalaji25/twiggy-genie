@@ -1,16 +1,98 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #fffaf5;
-  --fg: #1f1a17;
-  --accent: #ea580c;
-  --muted: #6b5e54;
+  --bg: #fffdf9;
+  --surface: #faf6f0;
   --card: #ffffff;
-  --border: #eadfd3;
+  --fg: #1c1917;
+  --muted: #655a51;
+  --border: #e9dfd3;
+  --border-strong: #d6c8b7;
+  --accent: #c64708;
+  --accent-hover: #9c3509;
+  --accent-soft: #fff1e6;
+  --emerald: #047857;
+  --emerald-soft: #ecfdf5;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
 }
 
-body {
-  background: var(--bg);
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background: var(--bg);
+    color: var(--fg);
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+      "Helvetica Neue", Arial, sans-serif;
+    overflow-x: hidden;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.tg-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 6px 20px rgba(28, 25, 23, 0.03);
+}
+
+.tg-btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+  transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.tg-btn-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.tg-btn-primary:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.tg-btn-secondary {
+  background: var(--card);
   color: var(--fg);
-  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  border: 1px solid var(--border-strong);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.tg-btn-secondary:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+
+/* Lightweight subtle scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-thumb {
+  background: #d6c8b7;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

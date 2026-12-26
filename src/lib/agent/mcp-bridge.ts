@@ -1,3 +1,4 @@
+import { selectionGuard } from "./verified-reply";
 import { tool, type ToolSet } from "ai";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { issueApiToken, revokeApiToken } from "@/lib/auth/tokens";
@@ -160,16 +161,41 @@ export type ToolInvoker = (
   errorCode: string | null;
 }>;
 
+function canonicalizeArgs(args: Record<string, unknown>): string {
+  const sortedKeys = Object.keys(args)
+    .filter((k) => args[k] !== undefined)
+    .sort();
+  const normalized: Record<string, unknown> = {};
+  for (const k of sortedKeys) {
+    const val = args[k];
+    normalized[k] = Array.isArray(val) ? [...val].sort() : val;
+  }
+  return JSON.stringify(normalized);
+}
+
+const DEDUPABLE_READ_TOOLS = new Set(["get_menu", "view_cart", "search_restaurants"]);
+
 /**
  * Wrap any MCP tool invoker (real HTTP `/mcp` OR deterministic test fake)
- * with the exact 8 Zod schemas, consent gates, call cap, and trace recording.
+ * with the exact 8 Zod schemas, consent gates, call cap, per-turn read
+ * deduplication, and trace recording.
  */
 export function buildGuardedAiToolSet(
   invoker: ToolInvoker,
   consentState: TurnConsentState,
   traces: DetailedToolTrace[]
 ): ToolSet {
+  const selection = selectionGuard(consentState.latestUserText);
   let toolCallCount = 0;
+  const readCache = new Map<
+    string,
+    {
+      isError: boolean;
+      text: string;
+      structuredContent: Record<string, unknown>;
+      errorCode: string | null;
+    }
+  >();
 
   const execTool = async (
     toolName: string,
@@ -273,16 +299,63 @@ export function buildGuardedAiToolSet(
       }
     }
 
+    if (toolName === "search_restaurants" && selection.limit !== undefined) {
+      args = {...args, max_eta_minutes: Math.min(300, selection.limit, Number(args.max_eta_minutes ?? 300))};
+    }
+    if (toolName === "add_to_cart" && !selection.allows(args)) {
+      const message = "Check the exact restaurant and dish ETA with search_restaurants or get_menu. Ask before changing the request.";
+      const code = "SELECTION_NOT_VERIFIED";
+      traces.push({toolName, status:"blocked", errorCode:code, args:redactArgsForTrace(args),
+        durationMs:0, summaryText:message, atIso:new Date().toISOString()});
+      return {isError:true,error:{code,message}};
+    }
+    const cacheKey = DEDUPABLE_READ_TOOLS.has(toolName)
+      ? `${toolName}:${canonicalizeArgs(args)}`
+      : null;
+
+    if (cacheKey && readCache.has(cacheKey)) {
+      const cached = readCache.get(cacheKey)!;
+      const sanitized = sanitizeUntrustedOutput(cached.structuredContent) as Record<string, unknown>;
+      const note =
+        toolName === "get_menu"
+          ? "Menu already retrieved in this turn. Do NOT call get_menu again for the same restaurant — pick a qualifying dish_id from this result or ask one clarifying question."
+          : "Identical read call already completed in this turn. Use the returned data to proceed.";
+      traces.push({
+        toolName,
+        status: cached.isError ? "error" : "ok",
+        errorCode: cached.errorCode,
+        args: redactArgsForTrace(args),
+        outputSummary: cached.isError ? {} : summarizeOutputForTrace(toolName, sanitized),
+        durationMs: 0,
+        summaryText: `[cached] ${note}`.slice(0, 400),
+        atIso: new Date().toISOString(),
+      });
+      return cached.isError
+        ? { isError: true, ...sanitized, already_fetched_this_turn: true, deduplication_note: note }
+        : { isError: false, ...sanitized, already_fetched_this_turn: true, deduplication_note: note };
+    }
+
     const t0 = Date.now();
     try {
       const raw = await invoker(toolName, args);
       const durationMs = Date.now() - t0;
+
+      if (cacheKey && !raw.isError) {
+        readCache.set(cacheKey, raw);
+      }
+      if (toolName === "add_to_cart" || toolName === "place_order" || toolName === "cancel_order") {
+        // Mutations invalidate cached cart snapshots
+        for (const k of Array.from(readCache.keys())) {
+          if (k.startsWith("view_cart:")) readCache.delete(k);
+        }
+      }
 
       if (toolName === "preview_order" && !raw.isError) {
         consentState.previewCalledThisTurn = true;
       }
 
       const sanitized = sanitizeUntrustedOutput(raw.structuredContent) as Record<string, unknown>;
+      if (!raw.isError) selection.remember(toolName,sanitized);
       const sanitizedText = String(sanitizeUntrustedOutput(raw.text));
 
       traces.push({

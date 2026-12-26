@@ -11,7 +11,7 @@ export function GET() {
   return NextResponse.json({
     status: "ok",
     service: "twiggy-genie",
-    phase: "phase-2-auth-commerce",
+    phase: "phase-7-release-preparation",
     timestamp: new Date().toISOString(),
     readiness: getEnvReadiness(),
   });

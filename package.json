@@ -19,11 +19,15 @@
     "verify:phase2": "tsx scripts/verify-phase2-live.ts",
     "verify:orders": "tsx scripts/verify-orders-e2e.ts",
     "verify:mcp": "tsx scripts/verify-mcp.ts",
-    "verify:agent:live": "tsx scripts/verify-agent-live.ts"
+    "verify:agent:live": "tsx scripts/verify-agent-live.ts",
+    "eval:check": "node --import tsx scripts/eval.ts --check",
+    "eval:review": "node --import tsx scripts/eval-review.ts",
+    "verify:phase5": "tsx scripts/verify-phase5.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.149",
     "@ai-sdk/react": "^4.0.216",
+    "@modelcontextprotocol/client": "^2.6.0",
     "@modelcontextprotocol/server": "^2.6.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.121.0",
@@ -34,7 +38,6 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "^2.6.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^24.0.0",
     "@types/react": "^19.3.4",

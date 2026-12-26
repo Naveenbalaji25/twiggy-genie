@@ -18,6 +18,7 @@ import {
 } from "@/lib/domain/safety";
 import { viewCart } from "@/lib/services/cart";
 import { logAuditEvent } from "@/lib/services/audit";
+import { recomputeUserPreferences } from "@/lib/services/preferences";
 import type {
   DishRow,
   OrderItemRow,
@@ -649,6 +650,7 @@ export async function placeOrder(
 
   const payload = data as Record<string, unknown>;
   const totalPaise = Number(payload.total_paise);
+  const isReplay = Boolean(payload.idempotent_replay);
 
   await logAuditEvent({
     userId: profile.id,
@@ -656,11 +658,18 @@ export async function placeOrder(
     eventType: "order_placed",
     resourceType: "order",
     resourceId: String(payload.order_id),
-    details: { total_paise: totalPaise, idempotent_replay: Boolean(payload.idempotent_replay) },
+    details: { total_paise: totalPaise, idempotent_replay: isReplay },
   });
 
+  // G2: Recompute soft preferences strictly on fresh non-replayed orders (idempotent by construction)
+  if (!isReplay) {
+    await recomputeUserPreferences(profile.id).catch((err) => {
+      console.warn("[G2 Preferences Update Skipped]", err instanceof Error ? err.message : err);
+    });
+  }
+
   return {
-    idempotent_replay: Boolean(payload.idempotent_replay),
+    idempotent_replay: isReplay,
     order_id: String(payload.order_id),
     status: String(payload.status) as OrderStatus,
     restaurant_id: String(payload.restaurant_id),
@@ -840,6 +849,11 @@ export async function cancelOrder(
     to_status: "CANCELLED",
     note: reason.slice(0, 300),
     actor: "user",
+  });
+
+  // G2: Reconcile learned preferences so cancelled orders are excluded
+  await recomputeUserPreferences(userId).catch((err) => {
+    console.warn("[G2 Preferences Reconcile Skipped]", err instanceof Error ? err.message : err);
   });
 
   return trackOrder(userId, synced.id);

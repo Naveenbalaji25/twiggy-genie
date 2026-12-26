@@ -96,14 +96,14 @@ export async function getConversationMessages(
     .select("id, conversation_id, user_id, role, content_text, parts, tool_traces, created_at")
     .eq("conversation_id", conversationId)
     .eq("user_id", userId)
-    .order("created_at", { ascending: true })
+    .order("created_at", { ascending: false })
     .limit(100);
 
   if (error) {
     throw new AppError(500, "CONVERSATION_MESSAGES_FAILED", "Failed to load messages.");
   }
 
-  return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+  return ((data ?? []) as Array<Record<string, unknown>>).reverse().map((row) => ({
     id: String(row.id),
     conversation_id: String(row.conversation_id),
     user_id: String(row.user_id),
@@ -168,7 +168,9 @@ export async function getSoftUserPreferences(
   const admin = createSupabaseAdminClient();
   const { data } = await admin
     .from("user_preferences")
-    .select("preferred_cuisines, favorite_dish_ids, preferred_spice_level, last_ordered_restaurant_id, order_count")
+    .select(
+      "preferred_cuisines, favorite_dish_ids, preferred_spice_level, avg_order_paise, last_ordered_restaurant_id, order_count"
+    )
     .eq("user_id", userId)
     .maybeSingle();
 
@@ -182,6 +184,8 @@ export async function getSoftUserPreferences(
       : [],
     preferred_spice_level:
       typeof data.preferred_spice_level === "number" ? data.preferred_spice_level : null,
+    avg_order_paise:
+      typeof data.avg_order_paise === "number" ? data.avg_order_paise : null,
     last_ordered_restaurant_id: data.last_ordered_restaurant_id
       ? String(data.last_ordered_restaurant_id)
       : null,

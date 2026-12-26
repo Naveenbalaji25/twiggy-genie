@@ -696,8 +696,27 @@ export async function replaceCartItem(
   );
 
   const admin = createSupabaseAdminClient();
-  // Delete old first (releases restaurant lock if cart becomes empty)
-  await admin.from("cart_items").delete().eq("id", oldItem.id);
+  // The common same-restaurant swap is one conditional UPDATE. A failed
+  // write leaves the original row intact and the DB trigger bumps the version.
+  if (oldItem.dish.restaurant_id === newRestaurant.id && (!existingNewItem || newDish.id === oldId)) {
+    const { data: changed, error } = await admin.from("cart_items")
+      .update({ dish_id: newDish.id, quantity: nextQty, unit_price_paise: newDish.price_paise })
+      .eq("id", oldItem.id).eq("cart_id", cart.id)
+      .eq("dish_id", oldId).eq("quantity", oldItem.quantity)
+      .select("id").maybeSingle();
+    if (error || !changed) {
+      throw new AppError(409, "CART_UPDATE_FAILED", "Refresh the cart before replacing this item.");
+    }
+    return viewCart(profile);
+  }
+
+  // Merging existing lines or switching restaurants uses the existing two-write path.
+  const { data: removed, error: removeError } = await admin.from("cart_items").delete()
+    .eq("id", oldItem.id).eq("cart_id", cart.id).eq("dish_id", oldId)
+    .eq("quantity", oldItem.quantity).select("id").maybeSingle();
+  if (removeError || !removed) {
+    throw new AppError(409, "CART_UPDATE_FAILED", "Refresh the cart before replacing this item.");
+  }
 
   // Re-add new dish cleanly via upsert/update/insert
   if (existingNewItem && newDish.id !== oldId) {

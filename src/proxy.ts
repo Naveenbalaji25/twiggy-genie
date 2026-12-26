@@ -44,11 +44,10 @@ export async function proxy(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (
-    (request.nextUrl.pathname.startsWith("/profile") ||
-      request.nextUrl.pathname.startsWith("/chat")) &&
-    !user
-  ) {
+  const protectedPrefixes = ["/profile", "/chat", "/cart", "/checkout", "/orders", "/settings"];
+  const isProtected = protectedPrefixes.some((p) => request.nextUrl.pathname.startsWith(p));
+
+  if (isProtected && !user) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", request.nextUrl.pathname);
     return NextResponse.redirect(loginUrl);
@@ -61,8 +60,12 @@ export const config = {
   matcher: [
     "/profile/:path*",
     "/chat/:path*",
+    "/cart/:path*",
+    "/checkout/:path*",
+    "/orders/:path*",
+    "/settings/:path*",
     "/login",
     "/signup",
-    "/((?!_next/static|_next/image|favicon.ico|api/|mcp(?:$|/)).*)",
+    "/((?!_next/static|_next/image|favicon.ico|icon.svg|images/|api/|mcp(?:$|/)).*)",
   ],
 };

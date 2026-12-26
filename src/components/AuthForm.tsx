@@ -4,13 +4,14 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CITIES, DIET_VALUES } from "@/types/database";
+import { BrandLogo } from "@/components/BrandLogo";
 
 interface AuthFormProps {
   mode: "login" | "signup";
   nextPath?: string;
 }
 
-export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
+export function AuthForm({ mode, nextPath = "/chat" }: AuthFormProps) {
   const router = useRouter();
   const isSignup = mode === "signup";
 
@@ -59,7 +60,12 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
         return;
       }
 
-      const safeNext = nextPath.startsWith("/") && !nextPath.startsWith("//") ? nextPath : "/profile";
+      const safeNext =
+        nextPath.startsWith("/") && !nextPath.startsWith("//")
+          ? nextPath
+          : isSignup
+            ? "/profile"
+            : "/chat";
       router.push(safeNext);
       router.refresh();
     } catch {
@@ -70,24 +76,25 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4 py-12">
-      <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-7 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent)]">
-          Twiggy Genie
-        </p>
-        <h1 className="mt-1 text-2xl font-bold tracking-tight">
-          {isSignup ? "Create your account" : "Sign in"}
+    <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-4 py-10">
+      <div className="mb-6 flex justify-center">
+        <BrandLogo />
+      </div>
+
+      <div className="tg-card p-7">
+        <h1 className="text-2xl font-bold tracking-tight text-[var(--fg)]">
+          {isSignup ? "Create your account" : "Welcome back"}
         </h1>
         <p className="mt-1 text-sm text-[var(--muted)]">
           {isSignup
-            ? "Save your delivery address, diet, and allergy safeguards."
-            : "Access your saved dietary safeguards, cart, and order history."}
+            ? "Save your city, diet, and allergy safeguards for every order."
+            : "Sign in to access Genie, your saved rules, cart, and live tracking."}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           {isSignup && (
             <div>
-              <label htmlFor="full-name" className="block text-sm font-medium">
+              <label htmlFor="full-name" className="block text-sm font-medium text-[var(--fg)]">
                 Full name
               </label>
               <input
@@ -97,14 +104,14 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Asha Verma"
-                className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
               />
             </div>
           )}
 
           <div>
-            <label htmlFor="email" className="block text-sm font-medium">
-              Email
+            <label htmlFor="email" className="block text-sm font-medium text-[var(--fg)]">
+              Email address
             </label>
             <input
               id="email"
@@ -114,12 +121,12 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
           <div>
-            <label htmlFor="password" className="block text-sm font-medium">
+            <label htmlFor="password" className="block text-sm font-medium text-[var(--fg)]">
               Password
             </label>
             <input
@@ -131,21 +138,21 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder={isSignup ? "Minimum 8 characters" : "Enter your password"}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+              className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
             />
           </div>
 
           {isSignup && (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="city" className="block text-sm font-medium">
+                <label htmlFor="city" className="block text-sm font-medium text-[var(--fg)]">
                   City
                 </label>
                 <select
                   id="city"
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
                 >
                   {CITIES.map((c) => (
                     <option key={c} value={c}>
@@ -156,14 +163,14 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
               </div>
 
               <div>
-                <label htmlFor="diet" className="block text-sm font-medium">
+                <label htmlFor="diet" className="block text-sm font-medium text-[var(--fg)]">
                   Diet
                 </label>
                 <select
                   id="diet"
                   value={diet}
                   onChange={(e) => setDiet(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+                  className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm capitalize focus:border-[var(--accent)] focus:outline-none"
                 >
                   {DIET_VALUES.map((d) => (
                     <option key={d} value={d}>
@@ -176,12 +183,15 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
           )}
 
           {error && (
-            <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            <p
+              role="alert"
+              className="rounded-xl border border-red-200 bg-[var(--danger-soft)] px-3 py-2.5 text-sm text-red-800"
+            >
               {error}
             </p>
           )}
           {message && (
-            <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            <p className="rounded-xl border border-emerald-200 bg-[var(--emerald-soft)] px-3 py-2.5 text-sm text-emerald-900">
               {message}
             </p>
           )}
@@ -189,13 +199,9 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+            className="tg-btn-primary w-full rounded-xl px-4 py-2.5 text-sm font-semibold disabled:opacity-60"
           >
-            {submitting
-              ? "Please wait..."
-              : isSignup
-                ? "Create account"
-                : "Sign in"}
+            {submitting ? "Please wait…" : isSignup ? "Create account" : "Sign in"}
           </button>
         </form>
 
@@ -203,17 +209,18 @@ export function AuthForm({ mode, nextPath = "/profile" }: AuthFormProps) {
           {isSignup ? "Already have an account? " : "New to Twiggy Genie? "}
           <Link
             href={isSignup ? "/login" : "/signup"}
-            className="font-medium text-[var(--accent)] underline"
+            className="font-semibold text-[var(--accent)] hover:underline"
           >
             {isSignup ? "Sign in" : "Create one"}
           </Link>
         </p>
-        <p className="mt-3 text-center text-xs text-[var(--muted)]">
-          <Link href="/" className="hover:underline">
-            Back to home
-          </Link>
-        </p>
       </div>
+
+      <p className="mt-5 text-center text-xs text-[var(--muted)]">
+        <Link href="/restaurants" className="hover:text-[var(--accent)] hover:underline">
+          Browse restaurants without signing in →
+        </Link>
+      </p>
     </main>
   );
 }

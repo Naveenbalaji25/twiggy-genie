@@ -225,3 +225,21 @@ erDiagram
 | **Supabase (Free)** | Auto-pauses after ~7 days of inactivity; 500 MB DB limit; connection pooling required on serverless. | Dataset is ~2 MB (well within 500 MB). Keep DB active before 27 Dec 2026 AND throughout Jan 2027 (uptime required until **31 Jan 2027**!). Use Transaction Pooler URL for serverless. |
 | **Google Gemini API (Free)** | Strict RPM/RPD quotas (`429` risk during 40-intent eval). | Concurrency = `1`, exponential backoff, concise tool outputs, lean system prompts. |
 | **Live Order Tracking (G3)** | Serverless functions can drop long SSE streams. | Poll-backed or short-lived SSE using `order_status_events` + Supabase Realtime fallback for reliable incognito demo delivery. |
+
+## Phase 5 — 26 December 2026
+
+A lower-spice request follows view_cart → get_menu → add_to_cart (replace). The server verifies the replacement ID and quantity before reporting success. A distinct new line from the same restaurant uses a single conditional UPDATE. Merging existing lines and changing restaurants still require multiple writes. Chat refreshes the account cart separately from conversation history. Approval checks use persisted traces and the most recent successful preview. See PHASE5.md.
+
+Preference aggregation excludes cancelled orders and orders created before the latest reset marker in audit_logs. Explicit profile restrictions remain authoritative. The order stream verifies ownership, emits simulated changes and closes on terminal states. LiveOrderTracker falls back to polling when streaming fails.
+
+## Evaluation boundary
+
+The Phase 6 CLI creates isolated eval profiles and calls the same authenticated chat and MCP paths as the app. Local checks inspect cart and order state independently of model text. A private offline review page handles semantic grading. Only anonymous measurements and grades are exported. See PHASE6.md.
+
+## Verified replies and delivery limits
+
+A restaurant can qualify through its fastest dish. Catalog search now filters each candidate before selecting the cheapest examples. For recognized minute limits and numbered restaurant requests, the agent bridge uses evidence from this turn to check the selected dish before adding it. Complex phrasing still depends on model interpretation.
+
+The agent formats a validated preview and selected simple searches locally from MCP results. This avoids an extra model round trip for those replies. Ambiguous cases can still need model calls. Provider errors can interrupt a stream after cart changes. Check the cart before repeating an action.
+
+For hosted chat, the MCP bridge derives its bearer-token destination from the configured HTTPS application origin. The local test server accepts loopback addresses on the active port. Set NEXT_PUBLIC_APP_URL to the deployment origin before the hosted build. A missing or invalid hosted origin stops chat before issuing a bridge token.

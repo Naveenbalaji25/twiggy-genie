@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { GenieText, suggestionRows } from "@/lib/ui/chat-display";
 import Link from "next/link";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
+import { LiveOrderTracker } from "@/components/LiveOrderTracker";
 
 interface ConversationSummary {
   id: string;
@@ -43,6 +45,7 @@ interface CartSummaryState {
   item_count: number;
   total_inr: number;
   restaurant_name: string | null;
+  restaurant_id: string | null;
   eta_minutes: number | null;
   items: Array<{ dish_id: string; name: string; quantity: number; line_total_inr: number }>;
 }
@@ -54,6 +57,41 @@ interface RestaurantCardItem {
   rating: number;
   estimated_eta_minutes: number | null;
   min_safe_dish_price_inr: number | null;
+  matching_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number }>;
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  search_restaurants: "Searched restaurants",
+  get_menu: "Loaded menu",
+  add_to_cart: "Updated cart",
+  view_cart: "Checked cart",
+  preview_order: "Created order preview",
+  place_order: "Order placement step",
+  track_order: "Checked order status",
+  cancel_order: "Cancelled order",
+};
+
+const STARTER_PROMPTS = [
+  "Find vegetarian dinner under ₹300.",
+  "Recommend Jain food near me.",
+  "Show restaurants delivering within 30 minutes.",
+  "Suggest something without peanuts.",
+  "Find a less spicy alternative.",
+];
+
+function sanitizeTraceDisplay(obj: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (["token", "authorization", "password", "api_key", "secret", "token_hash"].includes(k.toLowerCase())) {
+      continue;
+    }
+    if (k === "confirmation_id" && typeof v === "string") {
+      out[k] = `${v.slice(0, 10)}••••`;
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
 }
 
 function getPartToolInfo(part: Record<string, unknown>): {
@@ -85,13 +123,6 @@ function getPartToolInfo(part: Record<string, unknown>): {
   return null;
 }
 
-const STARTER_PROMPTS = [
-  "Find vegetarian food under ₹300 in Chennai.",
-  "I am allergic to peanuts. Recommend something safe.",
-  "Find a restaurant delivering within 30 minutes.",
-  "Mujhe veg dinner chahiye under 400 bina onion-garlic",
-];
-
 export function ChatWorkspace({
   profile,
   initialConversations,
@@ -114,6 +145,12 @@ export function ChatWorkspace({
   const [confirmCancelOrderId, setConfirmCancelOrderId] = useState<string | null>(null);
   const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [latestOrderOverride, setLatestOrderOverride] = useState<OrderCardState | null>(null);
+  const [liveCartOverride, setLiveCartOverride] = useState<CartSummaryState | null>(null);
+
+  // Responsive drawer / sidebar controls
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false);
+  const [mobileContextOpen, setMobileContextOpen] = useState(false);
 
   const [transport] = useState(
     () =>
@@ -123,7 +160,7 @@ export function ChatWorkspace({
           body: {
             ...body,
             conversationId: conversationIdRef.current,
-            messages,
+            messages: messages.slice(-60),
           },
         }),
         fetch: async (url, init) => {
@@ -143,6 +180,31 @@ export function ChatWorkspace({
     useChat({ transport });
 
   const isStreaming = status === "submitted" || status === "streaming";
+  // The active cart belongs to the account, even when a new thread has no traces.
+  useEffect(() => {
+    if (isStreaming || actionBusy) return;
+    const controller = new AbortController();
+    async function syncCart() {
+      const res = await fetch("/api/v1/cart", { cache: "no-store", signal: controller.signal });
+      if (!res.ok) throw new Error("Cart unavailable");
+      const data = await res.json();
+      if (!controller.signal.aborted) setLiveCartOverride({
+        item_count: data.item_count, total_inr: data.total_inr,
+        restaurant_name: data.restaurant?.name ?? null,
+        restaurant_id: data.restaurant?.id ?? null,
+        eta_minutes: data.eta_minutes ?? null, items: data.items ?? [],
+      });
+    }
+    void syncCart().catch(() => {
+      if (!controller.signal.aborted) setActionNotice({ kind: "error", text: "Cart refresh failed. Open Cart to check the latest items." });
+    });
+    return () => controller.abort();
+  }, [conversationId, isStreaming, actionBusy]);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages.length, isStreaming]);
 
   async function refreshConversations() {
     const res = await fetch("/api/v1/conversations", { cache: "no-store" });
@@ -154,6 +216,7 @@ export function ChatWorkspace({
 
   async function loadConversation(id: string) {
     setActionNotice(null);
+    setMobileHistoryOpen(false);
     clearError();
     const res = await fetch(`/api/v1/conversations/${id}`, { cache: "no-store" });
     if (!res.ok) {
@@ -175,6 +238,9 @@ export function ChatWorkspace({
       }));
     conversationIdRef.current = id;
     setConversationId(id);
+    setLatestOrderOverride(null);
+    setConfirmCancelOrderId(null);
+    setConfirmClearCart(false);
     setMessages(loaded);
   }
 
@@ -186,10 +252,11 @@ export function ChatWorkspace({
     setLatestOrderOverride(null);
     setConfirmCancelOrderId(null);
     setConfirmClearCart(false);
+    setMobileHistoryOpen(false);
     clearError();
   }
 
-  // Derive live side-panel state strictly from real tool outputs (zero fabricated data!)
+  // Derive live side-panel state strictly from real MCP tool outputs
   const derived = useMemo(() => {
     let preview: PreviewCardState | null = null;
     let cart: CartSummaryState | null = null;
@@ -214,6 +281,14 @@ export function ChatWorkspace({
               typeof r.estimated_eta_minutes === "number" ? r.estimated_eta_minutes : null,
             min_safe_dish_price_inr:
               typeof r.min_safe_dish_price_inr === "number" ? r.min_safe_dish_price_inr : null,
+            matching_dishes: Array.isArray(r.matching_dishes)
+              ? suggestionRows(r.matching_dishes as Array<Record<string, unknown>>).map((d) => ({
+                  id: String(d.id ?? ""),
+                  name: String(d.name ?? ""),
+                  price_inr: Number(d.price_inr ?? 0),
+                  spice_level: Number(d.spice_level ?? 0),
+                }))
+              : [],
           }));
         }
 
@@ -223,6 +298,7 @@ export function ChatWorkspace({
             item_count: Number(out.item_count ?? 0),
             total_inr: Number(out.total_inr ?? 0),
             restaurant_name: rest ? String(rest.name ?? "") : null,
+            restaurant_id: rest ? String(rest.id ?? "") : null,
             eta_minutes: typeof out.eta_minutes === "number" ? out.eta_minutes : null,
             items: Array.isArray(out.items)
               ? (out.items as Array<Record<string, unknown>>).map((i) => ({
@@ -277,7 +353,11 @@ export function ChatWorkspace({
           }
         }
 
-        if ((info.toolName === "track_order" || info.toolName === "cancel_order") && !isErr && typeof out.order_id === "string") {
+        if (
+          (info.toolName === "track_order" || info.toolName === "cancel_order") &&
+          !isErr &&
+          typeof out.order_id === "string"
+        ) {
           order = {
             order_id: out.order_id,
             status: String(out.status ?? ""),
@@ -291,11 +371,86 @@ export function ChatWorkspace({
 
     return {
       preview,
-      cart,
+      cart: liveCartOverride ?? cart,
       order: latestOrderOverride ?? order,
       restaurants,
     };
-  }, [messages, step1CompletedFor, latestOrderOverride]);
+  }, [messages, step1CompletedFor, latestOrderOverride, liveCartOverride]);
+
+  async function quickAddDish(dishId: string, dishName: string) {
+    setActionBusy(true);
+    setActionNotice(null);
+    try {
+      const res = await fetch("/api/v1/cart/items", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
+      });
+      const json = (await res.json()) as {
+        item_count?: number;
+        total_inr?: number;
+        eta_minutes?: number | null;
+        restaurant?: { id?: string; name?: string } | null;
+        items?: Array<{ dish_id: string; name: string; quantity: number; line_total_inr: number }>;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setActionNotice({
+          kind: "error",
+          text: json.error?.message ?? "Blocked by backend safety rule.",
+        });
+        return;
+      }
+      setLiveCartOverride({
+        item_count: Number(json.item_count ?? 0),
+        total_inr: Number(json.total_inr ?? 0),
+        restaurant_name: json.restaurant?.name ?? null,
+        restaurant_id: json.restaurant?.id ?? null,
+        eta_minutes: json.eta_minutes ?? null,
+        items: json.items ?? [],
+      });
+      setActionNotice({
+        kind: "ok",
+        text: `Added ${dishName} (${dishId}) to cart. Total: ₹${json.total_inr}.`,
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function quickUpdateQty(dishId: string, nextQty: number) {
+    setActionBusy(true);
+    setActionNotice(null);
+    try {
+      const res = await fetch(`/api/v1/cart/items/${encodeURIComponent(dishId)}`, {
+        method: nextQty <= 0 ? "DELETE" : "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: nextQty <= 0 ? undefined : JSON.stringify({ quantity: nextQty }),
+      });
+      const json = (await res.json()) as {
+        item_count?: number;
+        total_inr?: number;
+        eta_minutes?: number | null;
+        restaurant?: { id?: string; name?: string } | null;
+        items?: Array<{ dish_id: string; name: string; quantity: number; line_total_inr: number }>;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setActionNotice({ kind: "error", text: json.error?.message ?? "Unable to update cart." });
+        return;
+      }
+      setLiveCartOverride({
+        item_count: Number(json.item_count ?? 0),
+        total_inr: Number(json.total_inr ?? 0),
+        restaurant_name: json.restaurant?.name ?? null,
+        restaurant_id: json.restaurant?.id ?? null,
+        eta_minutes: json.eta_minutes ?? null,
+        items: json.items ?? [],
+      });
+    } finally {
+      setActionBusy(false);
+    }
+  }
 
   async function sendUiApproval(payload: {
     type: "confirm_order" | "cancel_order" | "clear_cart";
@@ -330,11 +485,15 @@ export function ChatWorkspace({
         void refreshConversations();
       }
 
-      if (json.error_code === "SECOND_CONFIRMATION_REQUIRED" && payload.confirmationId) {
+      const normalizedErrCode = json.error?.code ?? json.error_code ?? null;
+      if (normalizedErrCode === "SECOND_CONFIRMATION_REQUIRED" && payload.confirmationId) {
         setStep1CompletedFor((prev) => ({ ...prev, [payload.confirmationId!]: true }));
         setActionNotice({
           kind: "ok",
-          text: json.text ?? "Step 1 recorded. Please review the high-value total and click Final Confirm (2/2).",
+          text:
+            json.text ??
+            json.error?.message ??
+            "Step 1 recorded. Review the high-value total and click Final Confirm (2/2).",
         });
         return;
       }
@@ -368,10 +527,17 @@ export function ChatWorkspace({
         setActionNotice({ kind: "ok", text: json.text ?? "Order cancelled." });
       } else {
         setConfirmClearCart(false);
+        setLiveCartOverride({
+          item_count: 0,
+          total_inr: 0,
+          restaurant_name: null,
+          restaurant_id: null,
+          eta_minutes: null,
+          items: [],
+        });
         setActionNotice({ kind: "ok", text: json.text ?? "Cart cleared." });
       }
 
-      // Reload authoritative messages from Supabase so conversation stays synced
       if (json.conversation_id) {
         await loadConversation(json.conversation_id);
       }
@@ -382,85 +548,457 @@ export function ChatWorkspace({
     }
   }
 
-  return (
-    <div className="mx-auto flex min-h-screen max-w-7xl flex-col gap-4 p-4 md:flex-row">
-      {/* Sidebar: Profile + Conversation History */}
-      <aside className="flex w-full shrink-0 flex-col gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 md:w-64">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
-              Twiggy Genie
+  const historyContent = (
+    <div className="flex h-full flex-col gap-3">
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs leading-5">
+        <p className="font-bold text-[var(--fg)]">{profile.full_name}</p>
+        <p className="text-[var(--muted)]">
+          {profile.city} · <span className="font-semibold uppercase text-[var(--emerald)]">{profile.diet}</span>
+        </p>
+        <p className="text-[var(--muted)]">
+          Allergens: {profile.allergens.length > 0 ? profile.allergens.join(", ") : "None"}
+        </p>
+        <p className="text-[var(--muted)]">
+          Budget: {profile.default_budget_inr !== null ? `₹${profile.default_budget_inr}` : "No cap"}
+        </p>
+        <Link href="/profile" className="mt-1 inline-block font-semibold text-[var(--accent)] hover:underline">
+          Edit safety rules →
+        </Link>
+      </div>
+
+      <button
+        type="button"
+        onClick={startNewChat}
+        className="tg-btn-primary rounded-xl px-3 py-2 text-xs font-semibold"
+      >
+        + New conversation
+      </button>
+
+      <div className="flex-1 space-y-1 overflow-y-auto pr-1">
+        <p className="px-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
+          History
+        </p>
+        {conversations.length === 0 ? (
+          <p className="px-1 text-xs text-[var(--muted)]">No saved chats yet.</p>
+        ) : (
+          conversations.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => void loadConversation(c.id)}
+              className={`block w-full truncate rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                conversationId === c.id
+                  ? "bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
+                  : "text-[var(--fg)] hover:bg-[var(--surface)]"
+              }`}
+            >
+              {c.title}
+            </button>
+          ))
+        )}
+      </div>
+    </div>
+  );
+
+  const contextContent = (
+    <div className="flex flex-col gap-3">
+      {/* Order Preview & Approval Gate */}
+      {derived.preview && (
+        <section className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs shadow-sm">
+          <h2 className="text-sm font-bold text-amber-950">Order Preview</h2>
+          <p className="mt-0.5 font-medium text-amber-900">{derived.preview.restaurant_name}</p>
+          <ul className="mt-2 space-y-1 text-amber-950">
+            {derived.preview.items.map((item) => (
+              <li key={item.dish_id} className="flex justify-between gap-2">
+                <span>
+                  {item.quantity}× {item.name}
+                </span>
+                <span className="font-semibold">₹{item.line_total_inr}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2.5 border-t border-amber-300 pt-2 text-amber-950">
+            <p className="flex justify-between font-bold">
+              <span>Total (fees ₹0)</span>
+              <span>₹{derived.preview.total_inr}</span>
             </p>
-            <h1 className="text-base font-bold">Phase 4 Chat</h1>
+            <p className="mt-1">ETA: ~{derived.preview.eta_minutes} min</p>
+            <p className="truncate">Deliver to: {derived.preview.delivery_address}</p>
           </div>
-          <Link
-            href="/profile"
-            className="rounded-md border border-[var(--border)] px-2 py-1 text-xs hover:bg-stone-50"
-          >
-            Profile
-          </Link>
-        </div>
 
-        <div className="rounded-lg bg-stone-50 p-2.5 text-xs leading-5">
-          <p className="font-semibold">{profile.full_name}</p>
-          <p>
-            {profile.city} · <span className="uppercase">{profile.diet}</span>
-          </p>
-          <p>Allergens: {profile.allergens.length > 0 ? profile.allergens.join(", ") : "None"}</p>
-          <p>
-            Budget: {profile.default_budget_inr !== null ? `₹${profile.default_budget_inr}` : "No cap"}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={startNewChat}
-          className="rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-semibold text-white hover:opacity-90"
-        >
-          + New chat
-        </button>
-
-        <div className="flex-1 space-y-1 overflow-y-auto">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted)]">
-            History
-          </p>
-          {conversations.length === 0 ? (
-            <p className="text-xs text-[var(--muted)]">No saved conversations yet.</p>
-          ) : (
-            conversations.map((c) => (
+          {!derived.preview.requires_second_confirmation ? (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() =>
+                void sendUiApproval({
+                  type: "confirm_order",
+                  confirmationId: derived.preview!.confirmation_id,
+                  step: 1,
+                })
+              }
+              className="mt-3 w-full rounded-xl bg-[var(--emerald)] px-3 py-2.5 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              Confirm &amp; Place Order (₹{derived.preview.total_inr})
+            </button>
+          ) : !derived.preview.step1_done ? (
+            <div className="mt-3 space-y-2">
+              <p className="rounded-lg bg-amber-200 p-2 font-semibold text-amber-950">
+                High-value order (&gt; ₹2,000): 2 separate explicit approvals required.
+              </p>
               <button
-                key={c.id}
                 type="button"
-                onClick={() => void loadConversation(c.id)}
-                className={`block w-full truncate rounded-md px-2 py-1.5 text-left text-xs ${
-                  conversationId === c.id
-                    ? "bg-amber-100 font-semibold text-stone-900"
-                    : "hover:bg-stone-100"
-                }`}
+                disabled={actionBusy}
+                onClick={() =>
+                  void sendUiApproval({
+                    type: "confirm_order",
+                    confirmationId: derived.preview!.confirmation_id,
+                    step: 1,
+                  })
+                }
+                className="w-full rounded-xl bg-amber-700 px-3 py-2.5 font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
               >
-                {c.title}
+                Approve High-Value Total (1/2)
               </button>
-            ))
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2">
+              <p className="rounded-lg bg-red-100 p-2 font-semibold text-red-900">
+                Final check: place ₹{derived.preview.total_inr} order?
+              </p>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() =>
+                  void sendUiApproval({
+                    type: "confirm_order",
+                    confirmationId: derived.preview!.confirmation_id,
+                    step: 2,
+                    acknowledgeHighValue: true,
+                  })
+                }
+                className="w-full rounded-xl bg-red-700 px-3 py-2.5 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+              >
+                Final Confirm Order (2/2)
+              </button>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Cart Summary with Live Quantity Controls */}
+      <section className="tg-card p-4 text-xs">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold text-[var(--fg)]">Cart</h2>
+          {derived.cart && derived.cart.item_count > 0 && (
+            <Link href="/cart" className="font-semibold text-[var(--accent)] hover:underline">
+              Open cart
+            </Link>
           )}
         </div>
+        {!derived.cart || derived.cart.item_count === 0 ? (
+          <p className="mt-1.5 text-[var(--muted)]">Your cart is empty.</p>
+        ) : (
+          <div className="mt-2 space-y-2.5">
+            <p className="font-semibold text-[var(--fg)]">{derived.cart.restaurant_name}</p>
+            <ul className="space-y-2">
+              {derived.cart.items.map((item) => (
+                <li key={item.dish_id} className="rounded-lg bg-[var(--surface)] p-2">
+                  <div className="flex justify-between gap-2 font-medium">
+                    <span className="truncate">{item.name}</span>
+                    <span className="shrink-0 font-bold">₹{item.line_total_inr}</span>
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between">
+                    <div className="inline-flex items-center rounded-lg border border-[var(--border-strong)] bg-white">
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-label={`Decrease quantity for ${item.name}`}
+                        onClick={() => void quickUpdateQty(item.dish_id, item.quantity - 1)}
+                        className="px-2 py-0.5 font-bold hover:bg-[var(--surface)]"
+                      >
+                        −
+                      </button>
+                      <span className="px-2 text-[11px] font-bold">{item.quantity}</span>
+                      <button
+                        type="button"
+                        disabled={actionBusy}
+                        aria-label={`Increase quantity for ${item.name}`}
+                        onClick={() => void quickUpdateQty(item.dish_id, item.quantity + 1)}
+                        className="px-2 py-0.5 font-bold hover:bg-[var(--surface)]"
+                      >
+                        +
+                      </button>
+                    </div>
+                    <span className="font-mono text-[10px] text-[var(--muted)]">{item.dish_id}</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="flex justify-between border-t border-[var(--border)] pt-2 font-bold text-[var(--fg)]">
+              <span>Total</span>
+              <span>₹{derived.cart.total_inr}</span>
+            </p>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => void sendMessage({ text: "Preview my order" })}
+                className="tg-btn-primary flex-1 rounded-lg py-1.5 font-semibold"
+              >
+                Preview order
+              </button>
+              {!confirmClearCart ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearCart(true)}
+                  className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5 hover:bg-[var(--surface)]"
+                >
+                  Clear
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() => void sendUiApproval({ type: "clear_cart" })}
+                  className="rounded-lg bg-red-700 px-2.5 py-1.5 font-semibold text-white"
+                >
+                  Confirm?
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Inline G3 Live SSE Order Tracking Card */}
+      {derived.order && (
+        <section className="tg-card p-4 text-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-[var(--fg)]">Live Order</h2>
+            <Link
+              href={`/orders/${derived.order.order_id}`}
+              className="font-semibold text-[var(--accent)] hover:underline"
+            >
+              Full view →
+            </Link>
+          </div>
+          <p className="mt-1 font-mono text-[11px] font-semibold text-[var(--muted)]">
+            {derived.order.order_id}
+          </p>
+          <p className="mb-2 text-[var(--fg)]">
+            Total: <span className="font-bold">₹{derived.order.total_inr}</span> · ETA{" "}
+            {derived.order.eta_minutes} min
+          </p>
+
+          <LiveOrderTracker
+            orderId={derived.order.order_id}
+            compact
+            onStatusChange={(snap) =>
+              setLatestOrderOverride({
+                order_id: snap.order_id,
+                status: snap.status,
+                total_inr: snap.total_inr,
+                eta_minutes: snap.eta_minutes,
+                can_cancel: snap.can_cancel,
+              })
+            }
+          />
+
+          {derived.order.can_cancel && (
+            <div className="mt-3">
+              {confirmCancelOrderId === derived.order.order_id ? (
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={actionBusy}
+                    onClick={() =>
+                      void sendUiApproval({
+                        type: "cancel_order",
+                        orderId: derived.order!.order_id,
+                      })
+                    }
+                    className="flex-1 rounded-lg bg-red-700 py-1.5 font-semibold text-white"
+                  >
+                    Confirm cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancelOrderId(null)}
+                    className="rounded-lg border border-[var(--border-strong)] px-2.5 py-1.5"
+                  >
+                    Keep
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancelOrderId(derived.order!.order_id)}
+                  className="w-full rounded-lg border border-red-300 py-1.5 font-medium text-red-700 hover:bg-[var(--danger-soft)]"
+                >
+                  Cancel order
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Contextual Restaurant & Dish Cards */}
+      {derived.restaurants.length > 0 && (
+        <section className="tg-card p-4 text-xs">
+          <h2 className="text-sm font-bold text-[var(--fg)]">Recent Suggestions</h2>
+          <ul className="mt-2.5 space-y-2">
+            {derived.restaurants.map((r) => (
+              <li key={r.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="font-bold text-[var(--fg)]">{r.name}</p>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      {r.cuisine} · {r.rating}★ · {r.estimated_eta_minutes ?? "—"}m
+                    </p>
+                  </div>
+                  <Link
+                    href={`/restaurants/${r.id}`}
+                    className="shrink-0 font-semibold text-[var(--accent)] hover:underline"
+                  >
+                    Menu
+                  </Link>
+                </div>
+                {r.matching_dishes.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {r.matching_dishes.map((d) => (
+                      <div key={d.id} className="flex items-center justify-between gap-2 rounded-lg bg-white px-2 py-1">
+                        <span className="truncate text-[11px]">
+                          {d.name} · ₹{d.price_inr}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={actionBusy}
+                          onClick={() => void quickAddDish(d.id, d.name)}
+                          className="shrink-0 rounded bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-bold text-[var(--accent)] hover:bg-[var(--accent)] hover:text-white"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-3 py-3 sm:px-5 lg:flex-row lg:py-4">
+      {/* Mobile Bar for Drawers */}
+      <div className="flex items-center justify-between gap-2 lg:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileHistoryOpen((v) => !v);
+            setMobileContextOpen(false);
+          }}
+          className="tg-btn-secondary rounded-xl px-3 py-2 text-xs font-semibold"
+        >
+          {mobileHistoryOpen ? "Hide Chats" : "Chats & Rules"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setMobileContextOpen((v) => !v);
+            setMobileHistoryOpen(false);
+          }}
+          className="tg-btn-secondary rounded-xl px-3 py-2 text-xs font-semibold"
+        >
+          {mobileContextOpen
+            ? "Hide Panel"
+            : `Cart & Order${derived.cart && derived.cart.item_count > 0 ? ` (${derived.cart.item_count})` : ""}`}
+        </button>
+      </div>
+
+      {/* Mobile Drawers */}
+      {mobileHistoryOpen && (
+        <aside className="tg-card max-h-80 overflow-y-auto p-4 lg:hidden">{historyContent}</aside>
+      )}
+      {mobileContextOpen && (
+        <aside className="max-h-96 overflow-y-auto lg:hidden">{contextContent}</aside>
+      )}
+
+      {/* Desktop Collapsible Sidebar */}
+      <aside
+        className={`hidden shrink-0 transition-all lg:flex lg:flex-col ${
+          sidebarOpen ? "w-64" : "w-12"
+        }`}
+      >
+        {sidebarOpen ? (
+          <div className="tg-card flex h-[calc(100vh-6rem)] flex-col p-3.5">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[var(--accent)]">
+                Genie Studio
+              </span>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                aria-label="Collapse conversation sidebar"
+                className="rounded-lg border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--muted)] hover:bg-[var(--surface)]"
+              >
+                Hide
+              </button>
+            </div>
+            <div className="flex-1 overflow-hidden">{historyContent}</div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Expand conversation sidebar"
+            className="tg-card flex h-12 w-12 items-center justify-center text-sm font-bold text-[var(--accent)]"
+            title="Show chat history"
+          >
+            »
+          </button>
+        )}
       </aside>
 
-      {/* Main Chat Pane */}
-      <main className="flex min-h-[70vh] flex-1 flex-col rounded-xl border border-[var(--border)] bg-[var(--card)]">
-        <div className="flex-1 space-y-3 overflow-y-auto p-4">
+      {/* Main Conversational Workspace */}
+      <main className="tg-card flex min-h-[70vh] flex-1 flex-col overflow-hidden lg:h-[calc(100vh-6rem)]">
+        <div className="flex items-center justify-between border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+          <div>
+            <h1 className="text-sm font-bold text-[var(--fg)]">Twiggy Genie AI Assistant</h1>
+            <p className="text-[11px] text-[var(--muted)]">
+              Backed by authenticated MCP tools · English, Hinglish &amp; Tanglish
+            </p>
+          </div>
+          <span className="rounded-full bg-[var(--emerald-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--emerald)]">
+            {profile.diet.toUpperCase()} Guard On
+          </span>
+        </div>
+
+        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {messages.length === 0 ? (
-            <div className="space-y-3 py-6">
-              <p className="text-sm font-medium">
-                Ask Genie to find safe food in {profile.city} (English, Hinglish, or Tanglish).
+            <div className="mx-auto flex max-w-xl flex-col items-center py-8 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-xl font-bold text-[var(--accent)]">
+                ✦
+              </div>
+              <h2 className="mt-4 text-xl font-bold tracking-tight text-[var(--fg)]">
+                What are you craving in {profile.city}?
+              </h2>
+              <p className="mt-1.5 text-sm text-[var(--muted)]">
+                Ask for safe meals, swap spicy dishes, adjust quantities, or review an order before
+                confirming.
               </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="mt-6 flex flex-wrap justify-center gap-2">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     disabled={isStreaming}
                     onClick={() => void sendMessage({ text: prompt })}
-                    className="rounded-full border border-[var(--border)] bg-stone-50 px-3 py-1.5 text-xs hover:bg-stone-100"
+                    className="rounded-full border border-[var(--border-strong)] bg-white px-3.5 py-2 text-xs font-medium text-[var(--fg)] transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
                   >
                     {prompt}
                   </button>
@@ -471,39 +1009,42 @@ export function ChatWorkspace({
             messages.map((msg) => (
               <div
                 key={msg.id}
-                className={`rounded-lg p-3 text-sm ${
+                className={`rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   msg.role === "user"
-                    ? "ml-auto max-w-[85%] bg-[var(--accent)] text-white"
-                    : "mr-auto max-w-[92%] border border-[var(--border)] bg-stone-50"
+                    ? "ml-auto max-w-[85%] bg-[var(--accent)] text-white shadow-sm"
+                    : "mr-auto max-w-[92%] border border-[var(--border)] bg-[var(--surface)] text-[var(--fg)]"
                 }`}
               >
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide opacity-70">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-75">
                   {msg.role === "user" ? "You" : "Genie"}
                 </p>
-                <div className="space-y-2 whitespace-pre-wrap">
+                <div className="space-y-2 whitespace-pre-wrap break-words">
                   {(msg.parts ?? []).map((rawPart, idx) => {
                     const part = rawPart as unknown as Record<string, unknown>;
                     if (part.type === "text" && typeof part.text === "string") {
-                      return <p key={idx}>{part.text}</p>;
+                      return msg.role === "assistant" ? <GenieText key={idx} text={part.text} /> : <p key={idx}>{part.text}</p>;
                     }
                     const toolInfo = getPartToolInfo(part);
                     if (toolInfo) {
                       const isErr = Boolean(toolInfo.output?.isError);
+                      const friendly = TOOL_LABELS[toolInfo.toolName] ?? toolInfo.toolName;
                       return (
                         <details
                           key={idx}
-                          className={`rounded border px-2 py-1 text-xs ${
+                          className={`rounded-xl border px-3 py-1.5 text-xs ${
                             isErr
-                              ? "border-red-300 bg-red-50 text-red-900"
-                              : "border-stone-200 bg-white text-stone-700"
+                              ? "border-red-200 bg-[var(--danger-soft)] text-red-900"
+                              : "border-[var(--border)] bg-white text-[var(--muted)]"
                           }`}
                         >
-                          <summary className="cursor-pointer font-mono font-medium">
-                            tool: {toolInfo.toolName} ({isErr ? "blocked/error" : toolInfo.state})
+                          <summary className="cursor-pointer font-medium">
+                            {friendly} ·{" "}
+                            <span className="font-mono text-[10px]">{toolInfo.toolName}</span>{" "}
+                            ({isErr ? "blocked / error" : "verified"})
                           </summary>
                           {toolInfo.output && (
-                            <pre className="mt-1 max-h-40 overflow-auto text-[11px]">
-                              {JSON.stringify(toolInfo.output, null, 2)}
+                            <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-[var(--surface)] p-2 text-[10px] text-[var(--fg)]">
+                              {JSON.stringify(sanitizeTraceDisplay(toolInfo.output), null, 2)}
                             </pre>
                           )}
                         </details>
@@ -517,10 +1058,17 @@ export function ChatWorkspace({
           )}
 
           {isStreaming && (
-            <p className="text-xs italic text-[var(--muted)]">Genie is thinking / checking MCP tools…</p>
+            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1.5 text-xs text-[var(--muted)]">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--accent)]" aria-hidden="true" />
+              Genie is checking live MCP tools…
+            </div>
           )}
+
           {error && (
-            <div className="flex items-center justify-between rounded-lg border border-red-300 bg-red-50 p-3 text-xs text-red-900">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-[var(--danger-soft)] p-3 text-xs text-red-900"
+            >
               <span>{error.message || "Chat error occurred."}</span>
               <button
                 type="button"
@@ -528,25 +1076,29 @@ export function ChatWorkspace({
                   clearError();
                   void regenerate();
                 }}
-                className="rounded border border-red-400 px-2 py-1 font-semibold hover:bg-red-100"
+                className="rounded-lg border border-red-300 bg-white px-3 py-1 font-semibold hover:bg-red-50"
               >
                 Retry
               </button>
             </div>
           )}
+
           {actionNotice && (
             <div
-              className={`rounded-lg border p-3 text-xs ${
+              role={actionNotice.kind === "error" ? "alert" : "status"}
+              className={`rounded-xl border p-3 text-xs ${
                 actionNotice.kind === "error"
-                  ? "border-red-300 bg-red-50 text-red-900"
-                  : "border-emerald-300 bg-emerald-50 text-emerald-900"
+                  ? "border-red-200 bg-[var(--danger-soft)] text-red-900"
+                  : "border-emerald-200 bg-[var(--emerald-soft)] text-emerald-900"
               }`}
             >
               {actionNotice.text}
             </div>
           )}
+          <div ref={messagesEndRef} />
         </div>
 
+        {/* Persistent Composer */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -556,20 +1108,21 @@ export function ChatWorkspace({
             void sendMessage({ text: trimmed });
             setInput("");
           }}
-          className="flex gap-2 border-t border-[var(--border)] p-3"
+          className="flex items-center gap-2 border-t border-[var(--border)] bg-white p-3"
         >
           <input
+            aria-label="Message Genie"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask for veg/Jain food, swap dishes, say 'make it two', or preview order…"
-            className="flex-1 rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            placeholder="Ask for veg/Jain food, swap a spicy dish, say 'make it two', or preview order…"
+            className="min-w-0 flex-1 rounded-xl border border-[var(--border-strong)] bg-[var(--bg)] px-3.5 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
             disabled={isStreaming || actionBusy}
           />
           {isStreaming ? (
             <button
               type="button"
               onClick={() => void stop()}
-              className="rounded-lg border border-stone-300 px-4 py-2 text-sm font-medium hover:bg-stone-50"
+              className="tg-btn-secondary shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold"
             >
               Stop
             </button>
@@ -577,7 +1130,7 @@ export function ChatWorkspace({
             <button
               type="submit"
               disabled={!input.trim() || actionBusy}
-              className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              className="tg-btn-primary shrink-0 rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-50"
             >
               Send
             </button>
@@ -585,219 +1138,9 @@ export function ChatWorkspace({
         </form>
       </main>
 
-      {/* Side Panel: Live Recommendations, Cart, Order Preview & Confirmations, Order Tracking */}
-      <aside className="flex w-full shrink-0 flex-col gap-3 md:w-72">
-        {derived.preview && (
-          <section className="rounded-xl border border-amber-400 bg-amber-50 p-4 text-xs">
-            <h2 className="font-bold text-amber-950">Order Preview</h2>
-            <p className="mt-1 font-medium">{derived.preview.restaurant_name}</p>
-            <ul className="mt-2 space-y-1">
-              {derived.preview.items.map((item) => (
-                <li key={item.dish_id} className="flex justify-between">
-                  <span>
-                    {item.quantity}x {item.name}
-                  </span>
-                  <span>₹{item.line_total_inr}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 border-t border-amber-300 pt-2">
-              <p className="flex justify-between font-bold">
-                <span>Total (fees ₹0)</span>
-                <span>₹{derived.preview.total_inr}</span>
-              </p>
-              <p className="mt-1">ETA: {derived.preview.eta_minutes} min</p>
-              <p className="truncate">Deliver to: {derived.preview.delivery_address}</p>
-            </div>
-
-            {!derived.preview.requires_second_confirmation ? (
-              <button
-                type="button"
-                disabled={actionBusy}
-                onClick={() =>
-                  void sendUiApproval({
-                    type: "confirm_order",
-                    confirmationId: derived.preview!.confirmation_id,
-                    step: 1,
-                  })
-                }
-                className="mt-3 w-full rounded-lg bg-emerald-700 px-3 py-2 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-              >
-                Confirm & Place Order (₹{derived.preview.total_inr})
-              </button>
-            ) : !derived.preview.step1_done ? (
-              <div className="mt-3 space-y-2">
-                <p className="rounded bg-amber-200 p-2 font-semibold text-amber-950">
-                  High-value order (&gt; ₹2,000): requires 2 separate explicit approvals.
-                </p>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() =>
-                    void sendUiApproval({
-                      type: "confirm_order",
-                      confirmationId: derived.preview!.confirmation_id,
-                      step: 1,
-                    })
-                  }
-                  className="w-full rounded-lg bg-amber-700 px-3 py-2 font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
-                >
-                  Approve High-Value Total (1/2)
-                </button>
-              </div>
-            ) : (
-              <div className="mt-3 space-y-2">
-                <p className="rounded bg-red-100 p-2 font-semibold text-red-900">
-                  Final check: confirm placing ₹{derived.preview.total_inr} order?
-                </p>
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() =>
-                    void sendUiApproval({
-                      type: "confirm_order",
-                      confirmationId: derived.preview!.confirmation_id,
-                      step: 2,
-                      acknowledgeHighValue: true,
-                    })
-                  }
-                  className="w-full rounded-lg bg-red-700 px-3 py-2 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
-                >
-                  Final Confirm Order (2/2)
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs">
-          <h2 className="font-bold">Cart</h2>
-          {!derived.cart || derived.cart.item_count === 0 ? (
-            <p className="mt-1 text-[var(--muted)]">No items in cart yet.</p>
-          ) : (
-            <div className="mt-1 space-y-2">
-              <p className="font-medium">{derived.cart.restaurant_name}</p>
-              <ul className="space-y-1">
-                {derived.cart.items.map((item) => (
-                  <li key={item.dish_id} className="flex justify-between">
-                    <span>
-                      {item.quantity}x {item.name}
-                    </span>
-                    <span>₹{item.line_total_inr}</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="flex justify-between border-t border-[var(--border)] pt-1 font-bold">
-                <span>Total</span>
-                <span>₹{derived.cart.total_inr}</span>
-              </p>
-              {!confirmClearCart ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmClearCart(true)}
-                  className="w-full rounded border border-stone-300 py-1 hover:bg-stone-50"
-                >
-                  Clear cart
-                </button>
-              ) : (
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => void sendUiApproval({ type: "clear_cart" })}
-                    className="flex-1 rounded bg-red-700 py-1 font-semibold text-white"
-                  >
-                    Confirm clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmClearCart(false)}
-                    className="rounded border border-stone-300 px-2 py-1"
-                  >
-                    No
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {derived.order && (
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs">
-            <h2 className="font-bold">Latest Order</h2>
-            <p className="mt-1 font-mono font-semibold">{derived.order.order_id}</p>
-            <p>
-              Status: <span className="font-semibold">{derived.order.status}</span>
-            </p>
-            <p>
-              Total: ₹{derived.order.total_inr} · ETA: {derived.order.eta_minutes} min
-            </p>
-            <div className="mt-2 flex flex-col gap-1">
-              <button
-                type="button"
-                disabled={isStreaming}
-                onClick={() =>
-                  void sendMessage({ text: `Track my order ${derived.order!.order_id}` })
-                }
-                className="rounded border border-stone-300 py-1 hover:bg-stone-50"
-              >
-                Track order
-              </button>
-              {derived.order.can_cancel &&
-                (confirmCancelOrderId === derived.order.order_id ? (
-                  <div className="flex gap-1">
-                    <button
-                      type="button"
-                      disabled={actionBusy}
-                      onClick={() =>
-                        void sendUiApproval({
-                          type: "cancel_order",
-                          orderId: derived.order!.order_id,
-                        })
-                      }
-                      className="flex-1 rounded bg-red-700 py-1 font-semibold text-white"
-                    >
-                      Confirm cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmCancelOrderId(null)}
-                      className="rounded border border-stone-300 px-2 py-1"
-                    >
-                      Keep
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmCancelOrderId(derived.order!.order_id)}
-                    className="rounded border border-red-300 py-1 text-red-700 hover:bg-red-50"
-                  >
-                    Cancel order
-                  </button>
-                ))}
-            </div>
-          </section>
-        )}
-
-        {derived.restaurants.length > 0 && (
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 text-xs">
-            <h2 className="font-bold">Recent Suggestions</h2>
-            <ul className="mt-2 space-y-1.5">
-              {derived.restaurants.map((r) => (
-                <li key={r.id} className="rounded bg-stone-50 p-2">
-                  <p className="font-semibold">
-                    {r.name} ({r.id})
-                  </p>
-                  <p className="text-[var(--muted)]">
-                    {r.cuisine} · {r.rating}★ · {r.estimated_eta_minutes ?? "N/A"}m · from ₹
-                    {r.min_safe_dish_price_inr ?? "N/A"}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+      {/* Desktop Contextual Panel */}
+      <aside className="hidden w-80 shrink-0 overflow-y-auto lg:block lg:h-[calc(100vh-6rem)]">
+        {contextContent}
       </aside>
     </div>
   );

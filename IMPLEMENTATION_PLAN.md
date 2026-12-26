@@ -4,7 +4,7 @@
 > **Deadline:** 27 December 2026, 11:59 PM IST (live URL kept up until **31 January 2027**)
 > **Evaluation:** 50% working project · 50% 20-minute AI code walkthrough (understand every line!)
 > **Scoring:** Core **100 pts** + Bonus up to **30 pts** = **130 pts max** (individual bonus weights are **not specified** by the portal and are intentionally left unspecified here).
-> **Current Status:** Phases 0, 1, and 2 implemented locally & live-verified (`0003_atomic_order_placement.sql` awaiting manual SQL Editor execution).
+> **Current status** — Phase 5 locally tested. See PHASE5.md for outstanding checks.
 
 ---
 
@@ -48,7 +48,7 @@
 
 ## 3. Phased Execution Roadmap
 
-### Phase 0 — Project Initialization *(Current)*
+### Phase 0 — Project Initialization
 - Preserve `DATASET_ANALYSIS.md`, update `ARCHITECTURE.md` & `IMPLEMENTATION_PLAN.md` with official specs.
 - Scaffold Next.js App Router + TypeScript strict + Tailwind CSS + ESLint + path aliases + Vitest + Zod env validation.
 - Copy untouched dataset snapshot into `data/twiggy_genie_v1/` (original `Downloads` folder never modified; `DATASET_DIR` configurable).

@@ -1,3 +1,4 @@
+import { verifiedReply, renderText } from "./verified-reply";
 import {
   streamText,
   stepCountIs,
@@ -35,7 +36,23 @@ export function sanitizeAgentError(err: unknown): {
   statusCode: number;
   message: string;
 } {
-  const raw = err instanceof Error ? err.message : String(err ?? "Unknown error");
+  // Inspect SDK wrappers without returning URLs, raw response bodies or error text.
+  const details: string[] = [];
+  let current = err;
+  let status = 0;
+  for (let level = 0; level < 4 && current; level++) {
+    if (typeof current === "string") { details.push(current); break; }
+    if (typeof current !== "object") break;
+    const e = current as Record<string, unknown>;
+    if (typeof e.message === "string") details.push(e.message);
+    if (typeof e.statusCode === "number" && Number.isInteger(e.statusCode) &&
+        e.statusCode >= 400 && e.statusCode <= 599) {
+      status = e.statusCode;
+      details.push(String(status));
+    }
+    current = e.cause ?? e.lastError;
+  }
+  const raw = details.join(" ");
   const lower = raw.toLowerCase();
 
   if (lower.includes("429") || lower.includes("quota") || lower.includes("rate limit") || lower.includes("resource_exhausted")) {
@@ -66,6 +83,10 @@ export function sanitizeAgentError(err: unknown): {
       message: "Configured Gemini model is currently unavailable.",
     };
   }
+  if (status) {
+    return { code: "PROVIDER_HTTP_" + status, statusCode: 502,
+      message: "The AI provider returned HTTP " + status + ". No automatic retry was made." };
+  }
   return {
     code: "AGENT_ERROR",
     statusCode: 502,
@@ -74,6 +95,7 @@ export function sanitizeAgentError(err: unknown): {
 }
 
 export function runGenieStream(params: {
+  latestUserText?: string;
   model: LanguageModel;
   profile: ProfileRow;
   preferences?: SoftUserPreferences | null;
@@ -87,13 +109,25 @@ export function runGenieStream(params: {
     ? AbortSignal.any([params.abortSignal, timeoutSignal])
     : timeoutSignal;
 
+  const instructions = buildGenieSystemPrompt(params.profile, params.preferences);
   return streamText({
     model: params.model,
-    instructions: buildGenieSystemPrompt(params.profile, params.preferences),
+    instructions,
+    // A final tool-only step can exhaust the loop without a visible answer.
+    prepareStep: ({ stepNumber, steps }) => {
+      const reply = verifiedReply(params.latestUserText ?? "", steps);
+      if (reply) return { model: renderText(reply), toolChoice: "none" };
+      return stepNumber < MAX_AGENT_STEPS - 1 ? {} : {
+      // Gemini needs the declarations to serialize the explicit NONE mode.
+      toolChoice: "none",
+      instructions: instructions + "\nFinal step. Reply in text using verified results only. If a task is unfinished, explain what remains. Do not claim an unverified action succeeded.",
+    };
+    },
     messages: params.messages,
     tools: params.tools,
     stopWhen: stepCountIs(MAX_AGENT_STEPS),
     maxOutputTokens: MAX_AGENT_OUTPUT_TOKENS,
+    maxRetries: 0,
     temperature: 0.2,
     abortSignal: combinedSignal,
     onError: ({ error }) => {

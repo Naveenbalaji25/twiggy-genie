@@ -1,6 +1,8 @@
+import { mcpEndpoint } from "@/lib/agent/mcp-endpoint";
 import { NextResponse } from "next/server";
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
   toUIMessageStream,
   type UIMessage,
@@ -24,6 +26,8 @@ import {
   evaluateCancelOrderConsent,
   evaluateClearCartConsent,
   evaluatePlaceOrderConsent,
+  classifyExplicitCancelIntent,
+  classifyExplicitOrderApproval,
   type PersistedToolTrace,
   type TurnConsentState,
   type UiApprovalPayload,
@@ -34,6 +38,8 @@ import {
   runGenieStream,
   sanitizeAgentError,
 } from "@/lib/agent/runner";
+import { parseLessSpicySwapRequest } from "@/lib/agent/swap-helper";
+import { executeContextualLessSpicySwap } from "@/lib/agent/swap-executor";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,12 +69,8 @@ function extractTextFromUiMessage(msg: UIMessage | undefined): string {
 }
 
 function getLatestUserTextFromUiMessages(messages: UIMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === "user") {
-      return extractTextFromUiMessage(messages[i]);
-    }
-  }
-  return "";
+  const last = messages.at(-1);
+  return last?.role === "user" ? extractTextFromUiMessage(last) : "";
 }
 
 function normalizeUiMessagesForPersistence(rawMessages: UIMessage[]): UIMessage[] {
@@ -76,6 +78,47 @@ function normalizeUiMessagesForPersistence(rawMessages: UIMessage[]): UIMessage[
     ...m,
     parts: Array.isArray(m.parts) ? m.parts : [],
   }));
+}
+
+function buildUiApprovalResponse(
+  conversationId: string,
+  res: { isError: boolean; errorCode: string | null; text: string; structuredContent: Record<string, unknown> }
+) {
+  const normalizedCode = res.isError ? (res.errorCode ?? "TOOL_ERROR") : null;
+  return withNoStore(
+    NextResponse.json(
+      {
+        conversation_id: conversationId,
+        is_error: res.isError,
+        error_code: normalizedCode,
+        ...(res.isError
+          ? { error: { code: normalizedCode, message: res.text } }
+          : {}),
+        text: res.text,
+        result: res.structuredContent,
+      },
+      { status: res.isError ? 409 : 200 }
+    )
+  );
+}
+
+function buildUiApprovalErrorResponse(conversationId: string, err: AppError) {
+  return withNoStore(
+    NextResponse.json(
+      {
+        conversation_id: conversationId,
+        is_error: true,
+        error_code: err.code,
+        error: {
+          code: err.code,
+          message: err.message,
+          ...(err.details ? { details: err.details } : {}),
+        },
+        text: err.message,
+      },
+      { status: err.statusCode }
+    )
+  );
 }
 
 function sanitizeUiApproval(raw: z.infer<typeof uiApprovalSchema> | undefined): UiApprovalPayload | undefined {
@@ -123,7 +166,10 @@ export async function POST(request: Request) {
     const profile = await requireUserProfile(auth.userId);
     const uiApproval = sanitizeUiApproval(parsed.data.uiApproval);
     const rawMessages = (parsed.data.messages ?? []) as unknown as UIMessage[];
-    const latestUserText = getLatestUserTextFromUiMessages(rawMessages);
+    const latestUserText = uiApproval ? "" : getLatestUserTextFromUiMessages(rawMessages);
+    if (!uiApproval && !latestUserText) {
+      throw new AppError(400, "USER_MESSAGE_REQUIRED", "Send a new message to continue.");
+    }
     const seedTitle = uiApproval
       ? `Order action: ${uiApproval.type}`
       : latestUserText || "New Order Chat";
@@ -145,7 +191,7 @@ export async function POST(request: Request) {
       .filter((m) => m.role === "assistant")
       .map((m) => m.tool_traces);
 
-    const mcpUrl = new URL("/mcp", request.url).toString();
+    const mcpUrl = mcpEndpoint(request.url);
     const consentState: TurnConsentState = {
       confirmationStepsExecutedThisTurn: 0,
       previewCalledThisTurn: false,
@@ -214,18 +260,7 @@ export async function POST(request: Request) {
             toolTraces: [trace],
           });
 
-          return withNoStore(
-            NextResponse.json(
-              {
-                conversation_id: conversation.id,
-                is_error: res.isError,
-                error_code: res.errorCode,
-                text: res.text,
-                result: res.structuredContent,
-              },
-              { status: res.isError ? 409 : 200 }
-            )
-          );
+          return buildUiApprovalResponse(conversation.id, res);
         }
 
         if (uiApproval.type === "cancel_order") {
@@ -257,18 +292,7 @@ export async function POST(request: Request) {
               },
             ],
           });
-          return withNoStore(
-            NextResponse.json(
-              {
-                conversation_id: conversation.id,
-                is_error: res.isError,
-                error_code: res.errorCode,
-                text: res.text,
-                result: res.structuredContent,
-              },
-              { status: res.isError ? 409 : 200 }
-            )
-          );
+          return buildUiApprovalResponse(conversation.id, res);
         }
 
         // clear_cart
@@ -296,18 +320,12 @@ export async function POST(request: Request) {
             },
           ],
         });
-        return withNoStore(
-          NextResponse.json(
-            {
-              conversation_id: conversation.id,
-              is_error: res.isError,
-              error_code: res.errorCode,
-              text: res.text,
-              result: res.structuredContent,
-            },
-            { status: res.isError ? 409 : 200 }
-          )
-        );
+        return buildUiApprovalResponse(conversation.id, res);
+      } catch (approvalErr) {
+        if (approvalErr instanceof AppError) {
+          return buildUiApprovalErrorResponse(conversation.id, approvalErr);
+        }
+        throw approvalErr;
       } finally {
         await bridge.close();
         bridgeToClose = null;
@@ -319,6 +337,101 @@ export async function POST(request: Request) {
     // -------------------------------------------------------------------------
     if (!latestUserText) {
       throw new AppError(400, "EMPTY_MESSAGE", "Please enter a message.");
+    }
+
+    // -------------------------------------------------------------------------
+    // Path B1: Deterministic contextual less-spicy dish swap via real `/mcp`
+    // Prevents Gemini repeated `get_menu` loops while reusing 100% of `/mcp`
+    // safety checks (diet, allergens, budget, availability, confirmation reset).
+    // -------------------------------------------------------------------------
+    const swapIntent = parseLessSpicySwapRequest(latestUserText);
+    if (swapIntent) {
+      const bridge = await openMcpBridgeSession({
+        userId: auth.userId,
+        mcpUrl,
+        consentState,
+      });
+      bridgeToClose = bridge;
+
+      try {
+        const swapOutcome = await executeContextualLessSpicySwap({
+          profile,
+          intent: swapIntent,
+          invoker: bridge.callRawTool,
+        });
+
+        const assistantParts: UIMessage["parts"] = [
+          ...swapOutcome.events.map(
+            (evt) =>
+              ({
+                type: `tool-${evt.toolName}`,
+                toolCallId: evt.toolCallId,
+                state: "output-available",
+                input: evt.args,
+                output: evt.output,
+              }) as unknown as UIMessage["parts"][number]
+          ),
+          { type: "text", text: swapOutcome.replyText },
+        ];
+
+        await Promise.all([
+          saveConversationTurn({
+            userId: auth.userId,
+            conversationId: conversation.id,
+            userText: latestUserText,
+            assistantText: swapOutcome.replyText,
+            assistantParts,
+            toolTraces: swapOutcome.traces,
+          }),
+          logAuditEvent({
+            userId: auth.userId,
+            actor: "agent",
+            eventType: "agent_contextual_swap",
+            resourceType: "conversation",
+            resourceId: conversation.id,
+            details: {
+              swapped: swapOutcome.swapped,
+              tool_calls: swapOutcome.traces.length,
+              target_hint: swapIntent.targetHint,
+            },
+          }),
+        ]);
+
+        const uiStream = createUIMessageStream({
+          execute: async ({ writer }) => {
+            writer.write({ type: "start" });
+            writer.write({ type: "start-step" });
+            for (const evt of swapOutcome.events) {
+              writer.write({
+                type: "tool-input-available",
+                toolCallId: evt.toolCallId,
+                toolName: evt.toolName,
+                input: evt.args,
+              });
+              writer.write({
+                type: "tool-output-available",
+                toolCallId: evt.toolCallId,
+                output: evt.output,
+              });
+            }
+            const textId = `swap-txt-${Date.now()}`;
+            writer.write({ type: "text-start", id: textId });
+            writer.write({ type: "text-delta", id: textId, delta: swapOutcome.replyText });
+            writer.write({ type: "text-end", id: textId });
+            writer.write({ type: "finish-step" });
+            writer.write({ type: "finish", finishReason: "stop" });
+          },
+        });
+
+        const swapResponse = createUIMessageStreamResponse({ stream: uiStream });
+        swapResponse.headers.set("Cache-Control", "no-store, private");
+        swapResponse.headers.set("X-Conversation-Id", conversation.id);
+        swapResponse.headers.set("X-Genie-Model", "deterministic-swap-via-mcp");
+        return swapResponse;
+      } finally {
+        await bridge.close();
+        bridgeToClose = null;
+      }
     }
 
     // Build model messages cleanly from validated UI messages (last 20 messages max to bound tokens)
@@ -335,11 +448,17 @@ export async function POST(request: Request) {
 
     let streamErrorInfo: { code: string; message: string } | null = null;
     const result = runGenieStream({
+      latestUserText,
       model,
       profile,
       preferences,
       messages: modelMessages,
-      tools: bridge.tools,
+      // Do not offer stale cancellation or placement actions from previous turns.
+      // The consent gate and database checks still enforce authorization.
+      tools: Object.fromEntries(Object.entries(bridge.tools).filter(([name]) =>
+        (name !== "cancel_order" || classifyExplicitCancelIntent(latestUserText)) &&
+        (name !== "place_order" || classifyExplicitOrderApproval(latestUserText))
+      )),
       abortSignal: request.signal,
       onError: (err) => {
         const sanitized = sanitizeAgentError(err);

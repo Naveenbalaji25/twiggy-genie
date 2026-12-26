@@ -18,7 +18,13 @@ export interface ProfileFormData {
   default_budget_inr: number | null;
 }
 
-export function ProfileForm({ initial }: { initial: ProfileFormData }) {
+export function ProfileForm({
+  initial,
+  embedded = false,
+}: {
+  initial: ProfileFormData;
+  embedded?: boolean;
+}) {
   const router = useRouter();
   const [fullName, setFullName] = useState(initial.full_name);
   const [city, setCity] = useState(initial.city);
@@ -31,7 +37,6 @@ export function ProfileForm({ initial }: { initial: ProfileFormData }) {
     initial.default_budget_inr !== null ? String(initial.default_budget_inr) : ""
   );
   const [saving, setSaving] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
   const [status, setStatus] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   function handleCityChange(nextCity: string) {
@@ -80,7 +85,10 @@ export function ProfileForm({ initial }: { initial: ProfileFormData }) {
         return;
       }
 
-      setStatus({ kind: "ok", text: "Profile and safety preferences saved." });
+      setStatus({
+        kind: "ok",
+        text: "Saved! Search, cart, preview, and Genie now enforce these rules.",
+      });
       router.refresh();
     } catch {
       setStatus({ kind: "err", text: "Network error while saving profile." });
@@ -89,226 +97,219 @@ export function ProfileForm({ initial }: { initial: ProfileFormData }) {
     }
   }
 
-  async function handleLogout() {
-    setLoggingOut(true);
-    try {
-      await fetch("/api/v1/auth/logout", { method: "POST" });
-      router.push("/login");
-      router.refresh();
-    } finally {
-      setLoggingOut(false);
-    }
-  }
-
-  return (
-    <main className="mx-auto max-w-2xl px-4 py-10">
-      <div className="mb-6 flex items-center justify-between gap-4">
+  const formContent = (
+    <form onSubmit={handleSave} className={embedded ? "space-y-5" : "tg-card space-y-5 p-6"}>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent)]">
-            Twiggy Genie · Profile
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight">Delivery & Safety Preferences</h1>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link href="/" className="text-sm text-[var(--muted)] hover:underline">
-            Home
-          </Link>
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            className="rounded-lg border border-[var(--border)] bg-white px-3 py-1.5 text-sm font-medium hover:bg-stone-50"
-          >
-            {loggingOut ? "Signing out..." : "Log out"}
-          </button>
-        </div>
-      </div>
-
-      <form
-        onSubmit={handleSave}
-        className="space-y-5 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-sm"
-      >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="profile-name" className="block text-sm font-medium">
-              Full name
-            </label>
-            <input
-              id="profile-name"
-              type="text"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="profile-email" className="block text-sm font-medium">
-              Email (read-only)
-            </label>
-            <input
-              id="profile-email"
-              type="email"
-              disabled
-              value={initial.email}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-stone-50 px-3 py-2 text-sm text-[var(--muted)]"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <label htmlFor="profile-city" className="block text-sm font-medium">
-              City
-            </label>
-            <select
-              id="profile-city"
-              value={city}
-              onChange={(e) => handleCityChange(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-            >
-              {CITIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="profile-lat" className="block text-sm font-medium">
-              Latitude
-            </label>
-            <input
-              id="profile-lat"
-              type="number"
-              step="any"
-              required
-              value={lat}
-              onChange={(e) => setLat(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="profile-lng" className="block text-sm font-medium">
-              Longitude
-            </label>
-            <input
-              id="profile-lng"
-              type="number"
-              step="any"
-              required
-              value={lng}
-              onChange={(e) => setLng(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="profile-address" className="block text-sm font-medium">
-            Delivery address
+          <label htmlFor="profile-name" className="block text-sm font-medium text-[var(--fg)]">
+            Full name
           </label>
-          <textarea
-            id="profile-address"
-            rows={2}
+          <input
+            id="profile-name"
+            type="text"
             required
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
           />
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="profile-diet" className="block text-sm font-medium">
-              Dietary preference
-            </label>
-            <select
-              id="profile-diet"
-              value={diet}
-              onChange={(e) => setDiet(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] bg-white px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-            >
-              {DIET_VALUES.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div>
+          <label htmlFor="profile-email" className="block text-sm font-medium text-[var(--fg)]">
+            Email (read-only)
+          </label>
+          <input
+            id="profile-email"
+            type="email"
+            disabled
+            value={initial.email}
+            className="mt-1 w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm text-[var(--muted)]"
+          />
+        </div>
+      </div>
 
-          <div>
-            <label htmlFor="profile-budget" className="block text-sm font-medium">
-              Default budget (INR, optional)
-            </label>
-            <input
-              id="profile-budget"
-              type="number"
-              min="1"
-              step="1"
-              placeholder="e.g. 500"
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[var(--border)] px-3 py-2 text-sm focus:border-[var(--accent)] focus:outline-none"
-            />
-          </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div>
+          <label htmlFor="profile-city" className="block text-sm font-medium text-[var(--fg)]">
+            City
+          </label>
+          <select
+            id="profile-city"
+            value={city}
+            onChange={(e) => handleCityChange(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
+          >
+            {CITIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
         </div>
 
-        <fieldset>
-          <legend className="text-sm font-medium">Tracked allergens to strictly block</legend>
-          <p className="mt-0.5 text-xs text-[var(--muted)]">
-            These restrictions are enforced server-side during search, cart updates, preview, and
-            order placement.
-          </p>
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {ALLERGEN_VALUES.map((tag) => {
-              const checked = allergens.includes(tag);
-              return (
-                <label
-                  key={tag}
-                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                    checked
-                      ? "border-[var(--accent)] bg-orange-50 font-medium"
-                      : "border-[var(--border)] bg-white"
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleAllergen(tag)}
-                    className="accent-[var(--accent)]"
-                  />
-                  <span>{tag.replace("_", " ")}</span>
-                </label>
-              );
-            })}
-          </div>
-        </fieldset>
+        <div>
+          <label htmlFor="profile-lat" className="block text-sm font-medium text-[var(--fg)]">
+            Latitude
+          </label>
+          <input
+            id="profile-lat"
+            type="number"
+            step="any"
+            required
+            value={lat}
+            onChange={(e) => setLat(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
 
-        {status && (
-          <p
-            role="status"
-            className={`rounded-lg px-3 py-2 text-sm ${
-              status.kind === "ok"
-                ? "bg-emerald-50 text-emerald-800"
-                : "bg-red-50 text-red-700"
-            }`}
+        <div>
+          <label htmlFor="profile-lng" className="block text-sm font-medium text-[var(--fg)]">
+            Longitude
+          </label>
+          <input
+            id="profile-lng"
+            type="number"
+            step="any"
+            required
+            value={lng}
+            onChange={(e) => setLng(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div>
+        <label htmlFor="profile-address" className="block text-sm font-medium text-[var(--fg)]">
+          Delivery address
+        </label>
+        <textarea
+          id="profile-address"
+          rows={2}
+          required
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="profile-diet" className="block text-sm font-medium text-[var(--fg)]">
+            Dietary preference
+          </label>
+          <select
+            id="profile-diet"
+            value={diet}
+            onChange={(e) => setDiet(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm capitalize focus:border-[var(--accent)] focus:outline-none"
           >
-            {status.text}
-          </p>
-        )}
+            {DIET_VALUES.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </div>
 
+        <div>
+          <label htmlFor="profile-budget" className="block text-sm font-medium text-[var(--fg)]">
+            Default budget (INR, optional)
+          </label>
+          <input
+            id="profile-budget"
+            type="number"
+            min="1"
+            step="1"
+            placeholder="e.g. 500"
+            value={budget}
+            onChange={(e) => setBudget(e.target.value)}
+            className="mt-1 w-full rounded-xl border border-[var(--border-strong)] bg-white px-3 py-2.5 text-sm focus:border-[var(--accent)] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <fieldset>
+        <legend className="text-sm font-medium text-[var(--fg)]">
+          Tracked allergens to strictly block
+        </legend>
+        <p className="mt-0.5 text-xs text-[var(--muted)]">
+          Enforced server-side during search, cart edits, order preview, and final placement.
+        </p>
+        <div className="mt-2.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {ALLERGEN_VALUES.map((tag) => {
+            const checked = allergens.includes(tag);
+            return (
+              <label
+                key={tag}
+                className={`flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm capitalize transition ${
+                  checked
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] font-semibold text-[var(--accent)]"
+                    : "border-[var(--border)] bg-white text-[var(--fg)] hover:bg-[var(--surface)]"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleAllergen(tag)}
+                  className="accent-[var(--accent)]"
+                />
+                <span>{tag.replace("_", " ")}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {status && (
+        <p
+          role="status"
+          className={`rounded-xl border px-3 py-2.5 text-sm ${
+            status.kind === "ok"
+              ? "border-emerald-200 bg-[var(--emerald-soft)] text-emerald-900"
+              : "border-red-200 bg-[var(--danger-soft)] text-red-800"
+          }`}
+        >
+          {status.text}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
         <button
           type="submit"
           disabled={saving}
-          className="rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
+          className="tg-btn-primary rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-60"
         >
-          {saving ? "Saving..." : "Save profile"}
+          {saving ? "Saving…" : "Save preferences"}
         </button>
-      </form>
+        {!embedded && (
+          <Link
+            href="/chat"
+            className="tg-btn-secondary rounded-xl px-4 py-2.5 text-sm font-medium"
+          >
+            Continue to Ask Genie
+          </Link>
+        )}
+      </div>
+    </form>
+  );
+
+  if (embedded) return formContent;
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-8 sm:px-6">
+      <div className="mb-6">
+        <p className="text-xs font-semibold uppercase tracking-widest text-[var(--accent)]">
+          Onboarding &amp; Safety
+        </p>
+        <h1 className="mt-1 text-2xl font-bold tracking-tight text-[var(--fg)]">
+          Delivery &amp; Safety Preferences
+        </h1>
+        <p className="mt-1 text-sm text-[var(--muted)]">
+          Your city coordinates calculate delivery ETA; your diet, allergies, and budget are
+          enforced strictly on every order.
+        </p>
+      </div>
+      {formContent}
     </main>
   );
 }
